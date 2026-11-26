@@ -32,12 +32,12 @@ import re
 import subprocess
 import time
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Mapping
 from urllib.parse import unquote, urldefrag, urlsplit
 
-from packaging.utils import parse_wheel_filename
+from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 
 from ..testing.process_tree import _pgrep, kill_tree
@@ -57,6 +57,17 @@ class WheelInstallError(RuntimeError):
 
 class PinError(RuntimeError):
     """The CI Dockerfile could not be pinned to the selected commit."""
+
+
+@dataclass(frozen=True)
+class WheelArtifact:
+    url: str
+    sha256: str
+    version: str
+
+    @property
+    def requirement(self) -> str:
+        return f"{self.url}#sha256={self.sha256}"
 
 
 @dataclass(frozen=True)
@@ -81,9 +92,15 @@ class WheelSpec:
     # differs from `variant` (a main target built with a newer CUDA than the
     # release the target repo is aligned to). "" keeps `variant`.
     baseline_variant: str = ""
+    # None preserves the existing index/template workflow. Once declared,
+    # every selected commit must have an explicit, verified wheel.
+    artifacts_by_commit: Mapping[str, Mapping[str, str]] | None = None
 
     @classmethod
     def from_manifest(cls, data: Mapping) -> "WheelSpec":
+        artifacts = data.get("artifacts_by_commit")
+        if "artifacts_by_commit" in data and not isinstance(artifacts, Mapping):
+            raise WheelInstallError("artifacts_by_commit must be a mapping")
         return cls(
             package=data["package"],
             index_url_template=data["index_url_template"],
@@ -96,7 +113,35 @@ class WheelSpec:
             reinstall_retries=int(data.get("reinstall_retries", 3)),
             install_url_template=str(data.get("install_url_template", "")),
             baseline_variant=str(data.get("baseline_variant", "")),
+            artifacts_by_commit=artifacts,
         )
+
+    def require_artifact(self, commit: str) -> WheelArtifact:
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise WheelInstallError("locked wheel selection requires a full upstream SHA")
+        record = (self.artifacts_by_commit or {}).get(commit)
+        if not isinstance(record, Mapping):
+            raise WheelInstallError(f"no locked wheel artifact for upstream commit {commit}")
+        try:
+            url, sha256, version = record["url"], record["sha256"], record["version"]
+            if not all(isinstance(value, str) for value in (url, sha256, version)):
+                raise ValueError("url, sha256, and version must be strings")
+            parsed = urlsplit(url)
+            if (parsed.scheme not in {"https", "file"} or parsed.fragment
+                    or parsed.username is not None or parsed.password is not None
+                    or (parsed.scheme == "https" and not parsed.hostname)
+                    or (parsed.scheme == "file"
+                        and (parsed.netloc or not parsed.path.startswith("/")))):
+                raise ValueError("url must be an HTTPS or absolute file wheel URL without a fragment")
+            if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+                raise ValueError("sha256 must be a lowercase SHA256 digest")
+            name, filename_version, _, _ = parse_wheel_filename(
+                unquote(parsed.path.rsplit("/", 1)[-1]))
+            if name != canonicalize_name(self.package) or filename_version != Version(version):
+                raise ValueError("wheel filename must match the configured package and version")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise WheelInstallError(f"invalid wheel artifact for upstream commit {commit}: {exc}") from exc
+        return WheelArtifact(url, sha256, version)
 
 
 @dataclass(frozen=True)
@@ -148,6 +193,12 @@ def make_arch_probe(spec: WheelSpec,
     commit dir exist" probe false-positives on commits whose variant listing
     contains only a foreign arch.)"""
     def probe(rev: str) -> bool:
+        if spec.artifacts_by_commit is not None:
+            try:
+                spec.require_artifact(rev)
+            except WheelInstallError:
+                return False
+            return True
         url = spec.index_url_template.format(
             commit=rev, variant=spec.variant, package=spec.package)
         listing = fetch(url)
@@ -282,6 +333,11 @@ def pick_wheel_commit(repo: Path, target_branch: str, spec: WheelSpec, *,
                 f"no commit with a {spec.variant}/{spec.arch} wheel from HEAD "
                 f"back through baseline {baseline[:12] if baseline else '(none)'}")
 
+    if spec.artifacts_by_commit is not None:
+        try:
+            spec.require_artifact(found)
+        except WheelInstallError as exc:
+            raise WheelPickError(str(exc)) from exc
     rc, _, err = run(["git", "checkout", found], cwd=repo)
     if rc != 0:
         raise WheelPickError(f"git checkout {found[:12]} failed: {err.strip()}")
@@ -358,9 +414,56 @@ def read_installed_version(spec: WheelSpec, *, python: str,
     return out.strip() if rc == 0 else ""
 
 
+_LOCKED_WHEEL_PROBE = """\
+import importlib.metadata as metadata
+import json
+from pathlib import Path
+import sys
+
+dist = metadata.distribution(sys.argv[1])
+print(json.dumps({
+    "version": dist.version,
+    "provenance": json.loads(dist.read_text("direct_url.json") or "{}"),
+    "python": sys.executable,
+    "prefix": str(Path(sys.prefix).resolve()),
+    "distribution_path": str(Path(dist.locate_file("")).resolve()),
+}))
+"""
+
+
+def inspect_installed_wheel(spec: WheelSpec, commit: str, *, python: str,
+                            run: RunFn = _run) -> dict[str, str] | None:
+    """Return the locked wheel's PEP 610 receipt from its own interpreter."""
+    artifact = spec.require_artifact(commit)
+    rc, out, _ = run([python, "-I", "-c", _LOCKED_WHEEL_PROBE, spec.package])
+    if rc != 0:
+        return None
+    try:
+        receipt = json.loads(out)
+        prefix = Path(receipt["prefix"])
+        distribution = Path(receipt["distribution_path"])
+        provenance = receipt["provenance"]
+        sha256 = provenance["archive_info"]["hashes"]["sha256"]
+        if (prefix != derive_venv_root(python).resolve()
+                or not distribution.is_relative_to(prefix)
+                or Version(receipt["version"]) != Version(artifact.version)
+                or "dir_info" in provenance or "vcs_info" in provenance
+                or provenance["url"] != artifact.url or sha256 != artifact.sha256):
+            return None
+        return {
+            "version": receipt["version"], "url": artifact.url, "sha256": sha256,
+            "python": receipt["python"], "prefix": str(prefix),
+            "distribution_path": str(distribution),
+        }
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
 def installed_wheel_matches(spec: WheelSpec, commit: str, version: str, *,
                             python: str, run: RunFn = _run) -> bool:
     """Release versions omit git hashes: verify the wheel URL and checksum."""
+    if spec.artifacts_by_commit is not None:
+        return inspect_installed_wheel(spec, commit, python=python, run=run) is not None
     selected = spec.install_url_template.format(
         commit=commit, variant=spec.variant, arch=spec.arch,
         package=spec.package)
@@ -600,17 +703,24 @@ def ensure_wheel_installed(repo: Path, commit: str, spec: WheelSpec, *,
     repo = Path(repo)
     venv_root = derive_venv_root(python, venv_root)
     check_snippet = build_import_check_snippet(spec)
+    locked = (spec.require_artifact(commit) if spec.artifacts_by_commit is not None
+              else None)
+    direct_requirement = locked.requirement if locked else (
+        spec.install_url_template.format(commit=commit, variant=spec.variant,
+                                         arch=spec.arch, package=spec.package)
+        if spec.install_url_template else "")
+    import_cmd = [python, "-I", "-c", check_snippet] if locked else [
+        python, "-c", check_snippet]
 
     def import_ok() -> bool:
-        rc, out, err = run([python, "-c", check_snippet],
-                           cwd=None if spec.install_url_template else repo)
+        rc, out, err = run(import_cmd, cwd=None if direct_requirement else repo)
         import_check_log.write_text(out + err, encoding="utf-8")
         return rc == 0
 
     installed_version = read_installed_version(spec, python=python, run=run)
     matches = (installed_wheel_matches(
         spec, commit, installed_version, python=python, run=run)
-        if spec.install_url_template
+        if direct_requirement
         else version_matches_commit(installed_version, commit))
     healthy = import_ok()
 
@@ -674,10 +784,8 @@ def ensure_wheel_installed(repo: Path, commit: str, spec: WheelSpec, *,
         env.update({key: value.replace("{commit}", commit)
                     .replace("{variant}", spec.variant)
                     for key, value in spec.install_env.items()})
-        install_args = ([spec.install_url_template.format(
-            commit=commit, variant=spec.variant, arch=spec.arch,
-            package=spec.package)] if spec.install_url_template else ["-e", "."])
-        if spec.install_url_template:
+        install_args = [direct_requirement] if direct_requirement else ["-e", "."]
+        if direct_requirement:
             # uv omits archive hashes from direct_url.json in some versions.
             # pip enforces the URL's sha256 and records PEP 610 provenance.
             rc, _, _ = run([python, "-m", "pip", "--version"])
@@ -708,7 +816,7 @@ def ensure_wheel_installed(repo: Path, commit: str, spec: WheelSpec, *,
                        else "no attempts left."))
                 if attempt < retries:
                     continue
-            if release_mode:
+            if release_mode and not locked:
                 # The release-branch tip may have no precompiled wheel: fall
                 # back to a source build (only path where that is expected).
                 log("Precompiled wheel not available; building from source...")
@@ -727,7 +835,7 @@ def ensure_wheel_installed(repo: Path, commit: str, spec: WheelSpec, *,
                     f"see {install_log}")
 
         if import_ok():
-            if spec.install_url_template and not installed_wheel_matches(
+            if direct_requirement and not installed_wheel_matches(
                     spec, commit, read_installed_version(spec, python=python,
                                                         run=run),
                     python=python, run=run):
@@ -818,17 +926,29 @@ def ensure_baseline_venv(
     target_venv = Path(target_venv)
     if not baseline_commit:
         return None
+    locked = None
+    if spec.artifacts_by_commit is not None:
+        try:
+            locked = spec.require_artifact(baseline_commit)
+        except WheelInstallError as exc:
+            log(f"baseline wheel lock failed: {exc}")
+            return None
+    baseline_variant = spec.baseline_variant or spec.variant
+    baseline_spec = replace(spec, variant=baseline_variant)
     bv = target_venv.with_name(
         f"{target_venv.name}-baseline-{baseline_commit[:12]}")
     python = str(bv / "bin" / "python")
+    check_snippet = build_import_check_snippet(spec)
+    import_cmd = [python, "-I", "-c", check_snippet] if locked else [
+        python, "-c", check_snippet]
     if (bv / "pyvenv.cfg").is_file():
         installed = read_installed_version(spec, python=python, run=run)
         matches = (installed_wheel_matches(
-            spec, baseline_commit, installed, python=python, run=run)
-            if spec.install_url_template else
+            baseline_spec, baseline_commit, installed, python=python, run=run)
+            if locked or spec.install_url_template else
             bool(installed and version_matches_commit(installed, baseline_commit)))
         if matches:
-            rc, _, _ = run([python, "-c", build_import_check_snippet(spec)], cwd=bv)
+            rc, _, _ = run(import_cmd, cwd=bv)
             if rc == 0:
                 _relocate_venv_scripts(target_venv, bv)
                 log(f"baseline venv already healthy at {bv}")
@@ -855,7 +975,6 @@ def ensure_baseline_venv(
         # The baseline is the last release the target repo was aligned to, and
         # that release can be published under another variant than a main
         # target (a release line may ship cu130 only while main builds cu132).
-        baseline_variant = spec.baseline_variant or spec.variant
         env = dict(os.environ)
         env.update({key: value.replace("{commit}", baseline_commit)
                           .replace("{variant}", baseline_variant)
@@ -863,17 +982,21 @@ def ensure_baseline_venv(
         # The worktree is deleted below. An editable install would retain a
         # finder pointing into that deleted tree and pass only the import check
         # run from inside it. Prefer the frozen published wheel when available.
-        requirement = (spec.install_url_template.format(
-            commit=baseline_commit, variant=baseline_variant, arch=spec.arch,
-            package=spec.package) if spec.install_url_template else ".")
-        rc, _, err = run([uv, "pip", "install", "--python", python,
-                          requirement], cwd=wt, env=env, timeout=3600)
+        if locked:
+            # The target venv already has pip for direct wheels. Use it for
+            # hash enforcement and a PEP 610 receipt in the baseline clone.
+            install_cmd = [python, "-I", "-m", "pip", "install", locked.requirement]
+        else:
+            requirement = (spec.install_url_template.format(
+                commit=baseline_commit, variant=baseline_variant, arch=spec.arch,
+                package=spec.package) if spec.install_url_template else ".")
+            install_cmd = [uv, "pip", "install", "--python", python, requirement]
+        rc, _, err = run(install_cmd, cwd=bv if locked else wt, env=env, timeout=3600)
         if rc != 0:
             log(f"baseline wheel install failed: {err.strip()[-300:]}")
             shutil.rmtree(bv, ignore_errors=True)
             return None
-        rc, _, err = run([python, "-c", build_import_check_snippet(spec)],
-                         cwd=wt)
+        rc, _, err = run(import_cmd, cwd=bv if locked else wt)
         if rc != 0:
             log(f"baseline venv import check failed: {err.strip()[-200:]}")
             shutil.rmtree(bv, ignore_errors=True)
@@ -883,9 +1006,14 @@ def ensure_baseline_venv(
              "--force", str(wt)], timeout=600)
     # Probe after removal, away from both source trees: cwd must not rescue a
     # broken install. This also protects baseline classification on later reuse.
-    rc, _, err = run([python, "-c", build_import_check_snippet(spec)], cwd=bv)
+    rc, _, err = run(import_cmd, cwd=bv)
     if rc != 0:
         log(f"baseline venv import failed after source cleanup: {err.strip()[-200:]}")
+        shutil.rmtree(bv, ignore_errors=True)
+        return None
+    if locked and not installed_wheel_matches(
+            baseline_spec, baseline_commit, "", python=python, run=run):
+        log(f"baseline installed wheel provenance does not match {baseline_commit[:12]}")
         shutil.rmtree(bv, ignore_errors=True)
         return None
     log(f"baseline venv ready at {bv} (wheel {baseline_commit[:12]})")

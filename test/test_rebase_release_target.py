@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
+from dataclasses import replace
 
 import pytest
 
+from infermatrix_copilot.rebase_engine import wheel
 from infermatrix_copilot.rebase_engine.wheel import (
     WheelPickError,
     WheelSpec,
@@ -567,3 +570,136 @@ def test_cached_baseline_with_matching_metadata_but_missing_code_is_rejected(tmp
                                        "a" * 40, run=run,
                                        clone=lambda src, dst: False)
     assert result is None
+
+
+def _locked_artifacts(path):
+    return {
+        "a" * 40: {
+            "url": (path / "fixture-0.30.0-py3-none-any.whl").as_uri(),
+            "sha256": "c" * 64,
+            "version": "0.30.0",
+        },
+        "b" * 40: {
+            "url": (path / "fixture-0.31.0-py3-none-any.whl").as_uri(),
+            "sha256": "d" * 64,
+            "version": "0.31.0",
+        },
+    }
+
+
+def test_locked_release_target_is_selected_by_commit_without_an_index(release_checkout):
+    _, checkout, spec, base, release, _ = release_checkout
+    records = tuple(_locked_artifacts(checkout).values())
+    spec = replace(spec, artifacts_by_commit=dict(zip((base, release), records)))
+
+    def unexpected_fetch(url):
+        pytest.fail(f"locked selection contacted an index: {url}")
+
+    assert pick_wheel_commit(
+        checkout, "releases/v0.31.0", spec, baseline=base, force_commit=release,
+        probe=wheel.make_arch_probe(spec, fetch=unexpected_fetch),
+    ) == release
+    with pytest.raises(WheelPickError, match="no locked wheel artifact"):
+        pick_wheel_commit(
+            checkout, "releases/v0.31.0", replace(spec, artifacts_by_commit={}),
+            probe=lambda _: True, release_mode=True, force_commit=release,
+        )
+
+
+@pytest.mark.parametrize("key,value", [
+    ("sha256", "not-a-hash"),
+    ("url", "https://example.invalid/other-0.30.0-py3-none-any.whl"),
+    ("url", "https://example.invalid/fixture-0.30.0-py3-none-any.whl#sha256=wrong"),
+    ("version", "0.31.0"),
+])
+def test_malformed_locked_artifact_fails_before_install(tmp_path, key, value):
+    commit = "a" * 40
+    records = _locked_artifacts(tmp_path)
+    records[commit][key] = value
+    spec = replace(_install_spec(), artifacts_by_commit=records)
+    with pytest.raises(wheel.WheelInstallError, match="invalid wheel artifact"):
+        wheel.ensure_wheel_installed(
+            tmp_path, commit, spec, python="unused",
+            install_log=tmp_path / "install.log", import_check_log=tmp_path / "import.log",
+            run=lambda *args, **kwargs: pytest.fail("invalid lock reached the installer"),
+        )
+
+
+def test_distinct_wheel_locks_drive_cold_install_and_warm_reuse(tmp_path, monkeypatch):
+    baseline_commit, candidate_commit = "a" * 40, "b" * 40
+    records = _locked_artifacts(tmp_path)
+    spec = replace(_install_spec(), artifacts_by_commit=records)
+    target = tmp_path / "venv"
+    base_venv = target.with_name("venv-baseline-" + baseline_commit[:12])
+    candidate_python = str(target / "bin" / "python")
+    baseline_python = str(base_venv / "bin" / "python")
+    installs = []
+    receipts = {}
+    imports = []
+    (tmp_path / ".git").mkdir()
+    target.mkdir()
+    monkeypatch.setattr(wheel, "release_editable_install_locks", lambda *a: [])
+    monkeypatch.setattr(wheel, "release_venv_holders", lambda *a, **k: [])
+
+    def run(cmd, **kwargs):
+        if cmd[0] not in {candidate_python, baseline_python}:
+            return 0, "", ""
+        if "--version" in cmd:
+            return 0, "pip", ""
+        if "install" in cmd:
+            installs.append((cmd[0], cmd[-1]))
+            record = records[candidate_commit if cmd[0] == candidate_python else baseline_commit]
+            assert cmd[-1] == f"{record['url']}#sha256={record['sha256']}"
+            prefix = wheel.derive_venv_root(cmd[0])
+            receipts[cmd[0]] = {
+                "version": record["version"], "python": cmd[0], "prefix": str(prefix),
+                "distribution_path": str(prefix / "site-packages"),
+                "provenance": {"url": record["url"], "archive_info": {
+                    "hashes": {"sha256": record["sha256"]},
+                }},
+            }
+            return 0, "", ""
+        receipt = receipts.get(cmd[0])
+        if "direct_url.json" in " ".join(cmd):
+            assert cmd[1:3] == ["-I", "-c"]
+            return (0, json.dumps(receipt), "") if receipt else (1, "", "")
+        if cmd[1:3] == ["-I", "-c"]:
+            imports.append(cmd[0])
+            return (0, "import validation passed", "") if receipt else (1, "", "")
+        return 0, receipt["version"] if receipt else "", ""
+
+    def clone(src, dst):
+        assert src == target
+        assert dst == base_venv
+        (dst / "bin").mkdir(parents=True)
+        (dst / "pyvenv.cfg").write_text("home=/usr\n", encoding="utf-8")
+        return True
+
+    candidate_args = {
+        "python": candidate_python, "run": run, "pre_checkout_head": candidate_commit,
+        "install_log": tmp_path / "install.log",
+        "import_check_log": tmp_path / "import.log",
+    }
+    assert wheel.ensure_wheel_installed(tmp_path, candidate_commit, spec, **candidate_args)
+    assert wheel.ensure_baseline_venv(
+        target, spec, tmp_path, baseline_commit, run=run, clone=clone) == base_venv
+    assert wheel.inspect_installed_wheel(
+        spec, candidate_commit, python=candidate_python, run=run)["version"] == "0.31.0"
+    assert wheel.inspect_installed_wheel(
+        spec, baseline_commit, python=baseline_python, run=run)["version"] == "0.30.0"
+    assert not wheel.ensure_wheel_installed(tmp_path, candidate_commit, spec, **candidate_args)
+    assert wheel.ensure_baseline_venv(
+        target, spec, tmp_path, baseline_commit, run=run,
+        clone=lambda *args: pytest.fail("healthy baseline should be reused")) == base_venv
+    assert [python for python, _ in installs] == [candidate_python, baseline_python]
+    assert set(imports) == {candidate_python, baseline_python}
+
+    cached_receipt = receipts[baseline_python]
+    cached_receipt["provenance"]["archive_info"]["hashes"]["sha256"] = "0" * 64
+    assert wheel.inspect_installed_wheel(
+        spec, baseline_commit, python=baseline_python, run=run) is None
+    assert wheel.ensure_baseline_venv(
+        target, spec, tmp_path, baseline_commit, run=run, clone=clone) == base_venv
+    assert [python for python, _ in installs] == [
+        candidate_python, baseline_python, baseline_python,
+    ]

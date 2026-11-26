@@ -187,6 +187,86 @@ def _baseline_ref(manifest: dict) -> str:
     return f"{repo.get('remote', 'origin')}/{repo.get('default_branch', 'main')}"
 
 
+def _git_commit(repo: str | Path, ref: str) -> str:
+    import subprocess
+
+    result = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--verify", "--end-of-options",
+         f"{ref}^{{commit}}"], capture_output=True, text=True, timeout=30)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def _locked_sources(ctx: StepContext, manifest: dict, repo: str,
+                    spec: wheel_mod.WheelSpec) -> tuple[str, str, str]:
+    """Validate both vLLM locks and freeze the GR comparison commit."""
+    params = _task_params(ctx)
+    baseline = str(params.get("last_rebase_commit")
+                   or ctx.state.get("last_rebase_upstream_commit") or "")
+    target = str(params.get("force_upstream_commit")
+                 or ctx.state.get("upstream_commit") or "")
+    spec.require_artifact(baseline)
+    spec.require_artifact(target)
+    if (ctx.state.get("upstream_commit")
+            and target != ctx.state["upstream_commit"]):
+        raise wheel_mod.WheelInstallError(
+            "selected vLLM commit does not match the locked candidate")
+    baseline_ref = _baseline_ref(manifest)
+    gr_baseline = _git_commit(repo, baseline_ref)
+    expected = (ctx.state.get("baseline_repo_commit")
+                or _substate(ctx).read().get("baseline_repo_commit")
+                or params.get("baseline_repo_commit"))
+    if not gr_baseline or (expected and gr_baseline != expected):
+        raise wheel_mod.WheelInstallError(
+            f"GR baseline ref {baseline_ref} does not match the expected "
+            f"commit {expected or '(unresolved)'}")
+    if params.get("baseline_repo_commit", gr_baseline) != gr_baseline:
+        raise wheel_mod.WheelInstallError(
+            "explicit GR baseline does not match the frozen baseline ref")
+    return baseline, target, gr_baseline
+
+
+def _record_wheel_identity(ctx: StepContext, spec: wheel_mod.WheelSpec,
+                           commit: str, venv: str | Path, repo: str | Path,
+                           role: str, phase: str) -> None:
+    python = Path(venv) / "bin" / "python"
+    identity = wheel_mod.inspect_installed_wheel(spec, commit, python=str(python))
+    if not identity or Path(identity["prefix"]).resolve() != Path(venv).resolve():
+        raise wheel_mod.WheelInstallError(
+            f"{role} wheel identity verification failed for {commit} in {venv}")
+    receipt = {**identity, "vllm_commit": commit, "gr_checkout": str(repo),
+               "gr_commit": _git_commit(repo, "HEAD"), "phase": phase}
+    if not receipt["gr_commit"]:
+        raise wheel_mod.WheelInstallError(f"{role} GR checkout has no valid HEAD")
+    _substate(ctx).update({"wheel_provenance": {role: receipt}})
+    ctx.trace.record("wheel_identity_verified", role=role, **receipt)
+
+
+def _locked_test_env(settings, manifest: dict, venv: str | Path,
+                     repo: str | Path, job_env: Mapping[str, str]) -> dict:
+    env = _target_test_env(settings, manifest, venv_override=str(venv))
+    # Inherited paths can shadow either the installed wheel or the GR checkout.
+    env.pop("PYTHONHOME", None)
+    env["PYTHONPATH"] = str(repo)
+    env["PYTHONNOUSERSITE"] = "1"
+    for key in ("PATH", "VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME",
+                "PYTHONNOUSERSITE"):
+        if key in job_env and job_env[key] != env.get(key):
+            raise wheel_mod.WheelInstallError(
+                f"test job replaces locked interpreter environment variable {key}")
+    return env
+
+
+def _locked_worktree_matches(worktree: Path, commit: str) -> bool:
+    import subprocess
+
+    if _git_commit(worktree, "HEAD") != commit:
+        return False
+    status = subprocess.run(
+        ["git", "-C", str(worktree), "status", "--porcelain", "--untracked-files=all"],
+        capture_output=True, text=True, timeout=30)
+    return status.returncode == 0 and not status.stdout.strip()
+
+
 def _test_roots(manifest: dict) -> tuple:
     tm = (manifest.get("rebase") or {}).get("test_manifest") or {}
     return tuple(tm.get("test_change_roots") or ("tests/",))
@@ -1009,6 +1089,21 @@ async def _v3_prelude(ctx: StepContext) -> StepResult:
             return StepResult(False, FailureKind.BLOCKED,
                               "full mode needs the last-rebase baseline — "
                               "pass --task-param last_rebase_commit=<sha>")
+        wheel_cfg = (manifest.get("rebase") or {}).get("wheel") or {}
+        if "artifacts_by_commit" in wheel_cfg:
+            repo = require_repo(ctx)
+            if isinstance(repo, StepResult):
+                return repo
+            try:
+                wheel_spec = wheel_mod.WheelSpec.from_manifest(wheel_cfg)
+                base_wheel, target_wheel, gr_baseline = _locked_sources(
+                    ctx, manifest, repo, wheel_spec)
+            except wheel_mod.WheelInstallError as exc:
+                return StepResult(False, FailureKind.BLOCKED, str(exc))
+            updates["baseline_repo_commit"] = gr_baseline
+            sub.set_field("baseline_repo_commit", gr_baseline)
+            ctx.trace.record("wheel_locks_selected", baseline=base_wheel,
+                             candidate=target_wheel, gr_baseline=gr_baseline)
 
     # §2.2 preconditions for the prepared-tree modes: they operate on a tree
     # whose pin step already ran — refuse one that was never prepared, and
@@ -1144,7 +1239,15 @@ async def _v3_wheel(ctx: StepContext) -> StepResult:
                           "the adapter declares no rebase.wheel workflow — "
                           "full mode needs the wheel data (report_only/"
                           "local_ci remain available)")
-    wheel_spec = wheel_mod.WheelSpec.from_manifest(rb["wheel"])
+    try:
+        wheel_spec = wheel_mod.WheelSpec.from_manifest(rb["wheel"])
+        if wheel_spec.artifacts_by_commit is not None:
+            locked_baseline, locked_target, _ = _locked_sources(
+                ctx, manifest, repo, wheel_spec)
+        else:
+            locked_baseline = locked_target = ""
+    except wheel_mod.WheelInstallError as exc:
+        return StepResult(False, FailureKind.BLOCKED, str(exc))
     pin = wheel_mod.PinSpec.from_manifest(rb["wheel"]["pin"])
     upstream = _ensure_upstream_scratch(ctx)
     if isinstance(upstream, StepResult):
@@ -1165,8 +1268,11 @@ async def _v3_wheel(ctx: StepContext) -> StepResult:
         found = wheel_mod.pick_wheel_commit(
             Path(upstream), branch, wheel_spec,
             probe=wheel_mod.make_arch_probe(wheel_spec),
-            baseline=ctx.state.get("last_rebase_upstream_commit", ""),
-            force_commit=_task_params(ctx).get("force_upstream_commit", ""))
+            baseline=locked_baseline or ctx.state.get("last_rebase_upstream_commit", ""),
+            force_commit=locked_target or _task_params(ctx).get("force_upstream_commit", ""))
+        if locked_target and found != locked_target:
+            raise wheel_mod.WheelInstallError(
+                "selected vLLM commit does not match the locked candidate")
         # the selection contract ends with the package INSTALLED at the
         # picked commit in the TARGET venv — otherwise stale extensions or
         # a different installed version drive every later module check.
@@ -1183,6 +1289,9 @@ async def _v3_wheel(ctx: StepContext) -> StepResult:
             install_log=ctx.run_dir / "wheel_install.log",
             import_check_log=ctx.run_dir / "wheel_import_check.log",
             pre_checkout_head=pre_head)
+        if locked_target:
+            _record_wheel_identity(ctx, wheel_spec, found, venv, repo,
+                                   "candidate", "install")
         wheel_mod.pin_dockerfile(Path(repo), found, pin)
     except wheel_mod.WheelPickError as exc:
         return StepResult(False, FailureKind.BLOCKED, str(exc))
@@ -1530,8 +1639,8 @@ async def _v3_test_loop(ctx: StepContext) -> StepResult:
     import subprocess
     from ...testing.runner import TestJob, TestRunner, pass_marker_for
     from ...testing.watchdog import WatchdogPatterns
-    if _venv_declared(manifest) and not _target_venv(
-            manifest, extra=ctx.settings.expansion_env()):
+    target_venv = _target_venv(manifest, extra=ctx.settings.expansion_env())
+    if _venv_declared(manifest) and not target_venv:
         return StepResult(False, FailureKind.BLOCKED,
                           "the adapter DECLARES a runtime venv (repo.venv) "
                           "but its env var is unset — raw manifest commands "
@@ -1542,6 +1651,22 @@ async def _v3_test_loop(ctx: StepContext) -> StepResult:
                          detail="adapter declares no runtime venv — test "
                                 "jobs run with the inherited environment")
     rb = manifest.get("rebase") or {}
+    rb_wheel = rb.get("wheel") or {}
+    wheel_spec = None
+    baseline_commit = str(ctx.state.get("last_rebase_upstream_commit") or "")
+    gr_baseline = target_commit = ""
+    if "artifacts_by_commit" in rb_wheel:
+        if not target_venv:
+            return StepResult(False, FailureKind.BLOCKED,
+                              "locked wheel tests require the target venv")
+        try:
+            wheel_spec = wheel_mod.WheelSpec.from_manifest(rb_wheel)
+            baseline_commit, target_commit, gr_baseline = _locked_sources(
+                ctx, manifest, repo, wheel_spec)
+            _record_wheel_identity(ctx, wheel_spec, target_commit, target_venv,
+                                   repo, "candidate", "test")
+        except wheel_mod.WheelInstallError as exc:
+            return StepResult(False, FailureKind.BLOCKED, str(exc))
     repo_slug = ((ctx.state.get("task_spec") or {}).get("repo", ""))
     adapter_dir = Path(ctx.settings.adapters_dir) / repo_slug.replace("-", "_")
     pat_file = adapter_dir / "testing" / "watchdog_patterns.yaml"
@@ -1600,8 +1725,16 @@ async def _v3_test_loop(ctx: StepContext) -> StepResult:
         # the credential scrub applies to agent shells only) with the
         # TARGET venv + CUDA + HF_HOME overlay — raw manifest commands
         # must resolve inside the target repo's runtime, never ours
-        return _to_result(runner.run(_job(slug),
-                                     _target_test_env(ctx.settings, manifest)))
+        job = _job(slug)
+        if wheel_spec is None:
+            env = _target_test_env(ctx.settings, manifest)
+        else:
+            try:
+                env = _locked_test_env(ctx.settings, manifest, target_venv,
+                                       repo, job.env)
+            except wheel_mod.WheelInstallError as exc:
+                return tl.TestRunResult(rc=1, infra=str(exc))
+        return _to_result(runner.run(job, env))
 
     worktree_path = ctx.run_dir / "main_worktree"
 
@@ -1610,24 +1743,27 @@ async def _v3_test_loop(ctx: StepContext) -> StepResult:
     # import and pre-existing failures read as regressions (run-202601012:
     # tiny_model_tests' gated-model setup errors — the identical errors
     # were PRE-EXISTING in the merged v0.30 campaign). Baseline runs get a
-    # venv carrying the LAST-REBASE wheel; None keeps the old shared-venv
-    # behavior (regression-preserving, never a silent pass).
-    baseline_commit = str(ctx.state.get("last_rebase_upstream_commit")
-                          or "")
+    # venv carrying the LAST-REBASE wheel. Legacy adapters retain their
+    # shared-venv fallback. Locked adapters require an identified second lane.
     _baseline_venv_cache: list[Path | None] = []
+    baseline_problems: dict[str, str] = {}
+    preserve_baseline_worktree = False
+
+    def unavailable_baseline(slug: str, detail: str) -> None:
+        baseline_problems[slug] = f"locked baseline unavailable: {detail}"
+        ctx.trace.record("baseline_venv_unavailable",
+                         slug=slug, commit=baseline_commit, detail=detail)
 
     def _ensure_baseline_venv() -> Path | None:
         if _baseline_venv_cache:
             return _baseline_venv_cache[0]
         result: Path | None = None
-        rb_wheel = (manifest.get("rebase") or {}).get("wheel")
-        venv = _target_venv(manifest, extra=ctx.settings.expansion_env())
         upstream = str(ctx.state.get("upstream_path", "") or "")
-        if baseline_commit and rb_wheel and venv and upstream:
+        if baseline_commit and rb_wheel and target_venv and upstream:
             result = wheel_mod.ensure_baseline_venv(
-                Path(venv), wheel_mod.WheelSpec.from_manifest(rb_wheel),
+                Path(target_venv), wheel_spec or wheel_mod.WheelSpec.from_manifest(rb_wheel),
                 Path(upstream), baseline_commit)
-        if result is None:
+        if result is None and wheel_spec is None:
             ctx.trace.record(
                 "baseline_venv_unavailable",
                 commit=baseline_commit[:12] or None,
@@ -1638,29 +1774,51 @@ async def _v3_test_loop(ctx: StepContext) -> StepResult:
         return result
 
     def baseline_fn(slug: str) -> tl.TestRunResult | None:
+        nonlocal preserve_baseline_worktree
         wt = tl.ensure_main_worktree(Path(repo), worktree_path,
-                                     base_ref=_baseline_ref(manifest))
+                                     base_ref=gr_baseline or _baseline_ref(manifest))
         if wt is None:
+            if wheel_spec is not None:
+                unavailable_baseline(slug, "could not create GR comparison worktree")
             return None
+        job = _job(slug)
+        if wheel_spec is not None:
+            if not _locked_worktree_matches(wt, gr_baseline):
+                preserve_baseline_worktree = True
+                unavailable_baseline(slug, "GR comparison worktree has the wrong HEAD or is dirty")
+                return None
+            try:
+                bv = _ensure_baseline_venv()
+                if bv is None or bv.resolve() == Path(target_venv).resolve():
+                    raise wheel_mod.WheelInstallError(
+                        "a distinct verified baseline venv could not be prepared")
+                env = _locked_test_env(ctx.settings, manifest, bv, wt, job.env)
+                _record_wheel_identity(ctx, wheel_spec, baseline_commit, bv,
+                                       wt, "baseline", f"test:{slug}")
+                # Recheck the candidate after cloning/installing into the
+                # baseline so a clone cannot silently corrupt the target lane.
+                _record_wheel_identity(ctx, wheel_spec, target_commit, target_venv,
+                                       repo, "candidate", f"baseline:{slug}")
+            except wheel_mod.WheelInstallError as exc:
+                unavailable_baseline(slug, str(exc))
+                return None
+        else:
+            bv = _ensure_baseline_venv()
+            env = _target_test_env(ctx.settings, manifest,
+                                   pythonpath_prepend=str(wt),
+                                   venv_override=str(bv) if bv else None)
         wt_runner = TestRunner(
             repo_root=wt, tests_dir=ctx.run_dir / "tests",
             patterns=patterns, gpu_lock_dir=ctx.run_dir / "gpu_lock",
             cuda_visible_devices=runner.cuda,
             record_fn=record_fn, review_fn=review_fn, report_fn=report_fn,
             notify_download=notify_download)
-        # Prepend the worktree so baseline imports use its own target source.
-        # Native dependencies come from the BASELINE runtime when one could
-        # be built (last-rebase wheel); bootstrap failures cannot establish
-        # pre-existing test failures. Infra outcomes propagate (a baseline
-        # timeout must never read as "fails on main too")
-        bv = _ensure_baseline_venv()
-        env = _target_test_env(ctx.settings, manifest,
-                               pythonpath_prepend=str(wt),
-                               venv_override=str(bv) if bv else None)
-        return _to_result(wt_runner.run(_job(slug), env, baseline=True))
+        return _to_result(wt_runner.run(job, env, baseline=True))
 
     async def debug_fn(slug: str, label: str, rc: int,
                        output: str) -> bool | str:
+        if slug in baseline_problems:
+            return baseline_problems[slug]
         tier = _tier_client(ctx)
         if isinstance(tier, StepResult):
             ctx.trace.record("capability_gap",
@@ -1733,7 +1891,8 @@ async def _v3_test_loop(ctx: StepContext) -> StepResult:
         visible_gpus=len([d for d in runner.cuda.split(",") if d.strip()
                           and not d.strip().startswith("-")]),
         retry_infra=bool(ctx.state.get("rerun_from")))
-    tl.remove_main_worktree(Path(repo), worktree_path)
+    if not preserve_baseline_worktree:
+        tl.remove_main_worktree(Path(repo), worktree_path)
     infra = result["infra_failures"] + dropped_infra
     sub.update({"tests": {
         "pipeline": {

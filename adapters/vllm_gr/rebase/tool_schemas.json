@@ -1,0 +1,283 @@
+[
+  {
+    "name": "run_shell",
+    "description": "Run scoped local diagnostic commands in the prepared GR workspace.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "workdir": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "command"
+      ]
+    }
+  },
+  {
+    "name": "read_file",
+    "description": "Read a file in the current workspace or run artifacts.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "file_path": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file_path"
+      ]
+    }
+  },
+  {
+    "name": "write_file",
+    "description": "Write the plan, decision, or other permitted run artifact.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "file_path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file_path",
+        "content"
+      ]
+    }
+  },
+  {
+    "name": "edit_file",
+    "description": "Replace an exact string in a scoped candidate file.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "file_path": {
+          "type": "string"
+        },
+        "old_string": {
+          "type": "string"
+        },
+        "new_string": {
+          "type": "string"
+        },
+        "replace_all": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "file_path",
+        "old_string",
+        "new_string"
+      ]
+    }
+  },
+  {
+    "name": "grep",
+    "description": "Find a pattern in the candidate checkout.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "pattern": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "include": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern"
+      ]
+    }
+  },
+  {
+    "name": "run_pytest",
+    "description": "Run the named test nodes in the pinned candidate environment and return the test receipt.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "test_paths": {
+          "type": "string",
+          "description": "Space-separated pytest file paths or node IDs."
+        },
+        "markers": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "test_paths"
+      ]
+    }
+  },
+  {
+    "name": "run_import_check",
+    "description": "Run an import check inside the pinned candidate environment.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "import_code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "import_code"
+      ]
+    }
+  },
+  {
+    "name": "git_show_test_baseline",
+    "description": "Read an original GR test from the pinned baseline ref.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "test_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "test_path"
+      ]
+    }
+  },
+  {
+    "name": "git_show_upstream",
+    "description": "Read a file from the vLLM upstream checkout at the supplied ref.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "file_path": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file_path"
+      ]
+    }
+  },
+  {
+    "name": "git_show_omni_main",
+    "description": "Read a GR file from the configured baseline ref.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "file_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file_path"
+      ]
+    }
+  },
+  {
+    "name": "git_log_upstream",
+    "description": "List scoped commits in the upstream vLLM checkout.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "max_count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  },
+  {
+    "name": "git_diff",
+    "description": "Inspect the candidate's changes.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "request_plan_review",
+    "description": "Send the current plan to the reviewer before editing code.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "plan_json_path": {
+          "type": "string"
+        },
+        "plan_md_path": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plan_json_path"
+      ]
+    }
+  },
+  {
+    "name": "doc_search",
+    "description": "Search the project knowledge base.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "doc_read",
+    "description": "Read a selected project knowledge document.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  }
+]

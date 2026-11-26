@@ -1,0 +1,41 @@
+# vLLM-GR module alignment
+
+Review module `{MODULE_NAME}` for compatibility with the frozen vLLM target.
+Keep the narrowest patch that preserves GR behavior. If the candidate already
+contains the needed adaptation, verify it and record the evidence.
+
+- GR candidate `{OMNI_PATH}` at `{OMNI_COMMIT}`
+- GR comparison ref `{BASELINE_REF}`
+- Previous vLLM commit `{LAST_REBASE_UPSTREAM_COMMIT}`
+- Target vLLM source `{VLLM_PATH}` on `{TARGET_BRANCH}` at `{UPSTREAM_COMMIT}`
+- Upstream paths `{UPSTREAM_FILES}`
+- Module edit scope `{OMNI_FILES}`
+
+Use the scoped `infermatrix-tools` bridge for plan files, code changes, and
+verification. Keep the pinned runtime, branch, and Git refs intact. Mark a
+failure or a missing test receipt accurately. Preserve native execution and
+existing assertions when updating tests for interface changes.
+
+{PLAN_REVIEW_CONTRACT}
+
+The plan reviewer reads the submitted files. Include the frozen SHAs, exact
+test nodes, and expected outcomes. Address requested revisions before editing.
+
+## Upstream evidence
+
+```text
+{COMMIT_LIST}
+```
+
+{BROKEN_IMPORTS_SECTION}
+
+## Verification
+
+Run the following targeted checks using the bridge's `run_pytest` tool in the
+candidate runtime with a timeout of {MODULE_TEST_TIMEOUT_SEC} seconds. Report
+the test receipt and confirm the module has no unrelated edits before
+signaling completion.
+
+```bash
+{PYTEST_COMMANDS}
+```

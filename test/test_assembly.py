@@ -989,6 +989,129 @@ def test_v3_test_loop_step_contract(v3_env, settings, trace, monkeypatch):
     assert not evaluate_push_gate(data, {}).allowed
 
 
+@pytest.fixture
+def locked_v3_case(v3_env, settings, trace, monkeypatch):
+    from infermatrix_copilot.engine.step import StepContext
+    from infermatrix_copilot.engine.steps import rebase_v3
+
+    _, _, repo, run_dir = v3_env
+    monkeypatch.setattr(rebase_v3, "_ensure_checkout_locks", lambda *a: None)
+    baseline_wheel, target_wheel = "a" * 40, "b" * 40
+    gr_baseline = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", gr_baseline],
+                   cwd=repo, check=True)
+    manifest_file = Path(settings.adapters_dir) / "vllm_omni" / "manifest.yaml"
+    manifest = yaml.safe_load(manifest_file.read_text())
+    artifacts = {
+        commit: {"url": f"https://wheels.example/vllm-{version}-cp38-abi3-manylinux_2_28_x86_64.whl",
+                 "sha256": commit[0] * 64, "version": version}
+        for commit, version in [(baseline_wheel, "0.30.0"), (target_wheel, "0.31.0")]
+    }
+    manifest["rebase"]["wheel"]["artifacts_by_commit"] = artifacts
+    manifest_file.write_text(yaml.safe_dump(manifest))
+    params = {"rebase_mode": "full", "last_rebase_commit": baseline_wheel,
+              "force_upstream_commit": target_wheel, "baseline_repo_commit": gr_baseline}
+    ctx = StepContext(
+        settings=settings, params={}, run_dir=run_dir, trace=trace,
+        state={"task_spec": {"repo": "vllm-omni", "params": params},
+               "run_id": "locked-test", "repo_path": str(repo),
+               "upstream_path": str(repo), "upstream_commit": target_wheel})
+    return ctx, manifest_file, gr_baseline, baseline_wheel, target_wheel
+
+
+def test_v3_locked_wheel_requires_baseline_lock_before_install(locked_v3_case, monkeypatch):
+    from infermatrix_copilot.engine.steps import rebase_v3
+
+    ctx, manifest_file, _, baseline_wheel, _ = locked_v3_case
+    manifest = yaml.safe_load(manifest_file.read_text())
+    del manifest["rebase"]["wheel"]["artifacts_by_commit"][baseline_wheel]
+    manifest_file.write_text(yaml.safe_dump(manifest))
+
+    def unexpected_scratch(*args):
+        pytest.fail("An invalid lock must fail before preparing the upstream checkout")
+
+    monkeypatch.setattr(rebase_v3, "_ensure_upstream_scratch", unexpected_scratch)
+    result = asyncio.run(rebase_v3._v3_wheel(ctx))
+    assert not result.ok
+    assert f"no locked wheel artifact for upstream commit {baseline_wheel}" in result.summary
+
+
+@pytest.mark.parametrize(
+    "baseline_state", ["verified", "absent", "target", "wrong-wheel", "dirty", "stale"])
+def test_v3_locked_baseline_only_runs_in_verified_lane(locked_v3_case, baseline_state,
+                                                       tmp_path, monkeypatch):
+    from infermatrix_copilot.engine.steps import rebase_v3
+    from infermatrix_copilot.testing import runner as runner_mod
+
+    ctx, _, gr_baseline, baseline_wheel, target_wheel = locked_v3_case
+    checkout = Path(ctx.state["repo_path"])
+    target_venv = tmp_path / "omni-venv"
+    baseline_venv = tmp_path / "baseline-venv"
+    worktree = ctx.run_dir / "main_worktree"
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path / "other-checkout"))
+    monkeypatch.setenv("PYTHONHOME", str(tmp_path / "other-python"))
+
+    if baseline_state in {"dirty", "stale"}:
+        assert tl.ensure_main_worktree(checkout, worktree, gr_baseline) == worktree
+    if baseline_state == "dirty":
+        (worktree / "untracked.py").write_text("raise AssertionError()\n")
+    if baseline_state == "stale":
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit",
+             "--allow-empty", "-qm", "stale baseline"], cwd=worktree, check=True)
+
+    def inspect_wheel(spec, commit, *, python):
+        venv = Path(python).parent.parent
+        if commit == baseline_wheel and baseline_state == "wrong-wheel":
+            return None
+        assert venv == (target_venv if commit == target_wheel else baseline_venv)
+        artifact = spec.require_artifact(commit)
+        return {"version": artifact.version, "url": artifact.url,
+                "sha256": artifact.sha256, "python": python,
+                "prefix": str(venv), "distribution_path": str(venv / "site-packages")}
+
+    def prepare_baseline(venv, spec, upstream, commit):
+        assert venv == target_venv and commit == baseline_wheel
+        return {"absent": None, "target": target_venv}.get(
+            baseline_state, baseline_venv)
+
+    monkeypatch.setattr(rebase_v3.wheel_mod, "inspect_installed_wheel", inspect_wheel)
+    monkeypatch.setattr(rebase_v3.wheel_mod, "ensure_baseline_venv", prepare_baseline)
+    calls = []
+
+    def run(self, job, env, *, baseline=False):
+        calls.append(baseline)
+        assert env["VIRTUAL_ENV"] == str(baseline_venv if baseline else target_venv)
+        assert env["PYTHONPATH"] == str(worktree if baseline else checkout)
+        assert "PYTHONHOME" not in env
+        # Identical output would be classified as pre-existing if untrusted
+        # baseline jobs were allowed to run against the candidate environment.
+        return runner_mod.TestOutcome(
+            rc=1, log_file="FAILED tests/test_quick.py::test_case - AssertionError: known\n")
+
+    monkeypatch.setattr(runner_mod.TestRunner, "run", run)
+    result = asyncio.run(rebase_v3._v3_test_loop(ctx))
+    assert result.ok, result.summary
+    state = Substate(ctx.run_dir, "locked-test").read()
+    provenance = state["wheel_provenance"]
+    assert provenance["candidate"]["vllm_commit"] == target_wheel
+    if baseline_state == "verified":
+        assert calls == [False, True]
+        assert state["tests"]["pipeline"]["skipped"] == 1
+        assert provenance["baseline"]["vllm_commit"] == baseline_wheel
+        assert provenance["baseline"]["gr_commit"] == gr_baseline
+    else:
+        assert calls == [False]
+        assert state["tests"]["pipeline"]["skipped"] == 0
+        assert state["tests"]["infra_failures"][0].startswith("quick: locked baseline unavailable:")
+        assert "baseline" not in provenance
+    if baseline_state == "dirty":
+        assert (worktree / "untracked.py").is_file()
+    if baseline_state == "stale":
+        assert worktree.is_dir()
+
+
 def test_v3_dropped_steps_are_structural(v3_env, settings, trace, tmp_path,
                                          monkeypatch):
     """A labeled CI step the builder DROPPED for lack of a runnable
