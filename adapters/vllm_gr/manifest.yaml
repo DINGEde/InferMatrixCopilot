@@ -1,4 +1,4 @@
-# GR review support authorized by the repository maintainer.
+# GR review and read-only alignment.
 name: vllm_gr
 status: active
 created_by: human
@@ -6,13 +6,21 @@ schema_version: 1
 capabilities: []
 repo:
   path: ${VLLM_GR_REPO}
-  full_name: JiusiServe/vllm-gr
+  full_name: vllm-project/vllm-gr
   aliases:
   - vllm-gr
   - vllm_gr
   - JiusiServe/vllm-gr
   default_branch: main
+  remote: upstream
+  rebase_branch: ${VLLM_GR_REBASE_BRANCH}
   language: python
+  venv: ${VLLM_GR_VENV}
+upstream:
+  kind: fork_tracking
+  repo_path: ${VLLM_GR_UPSTREAM_REPO}
+  remote: origin
+  target_branch: releases/v0.31.0
 knowledge:
   source: JiusiServe/vllm-gr@a05103dc16c7b8dfd2213b73c5ee2d4f28cb6fee
   repo_subdir: repos/vllm-gr
@@ -23,6 +31,14 @@ modules:
     local_paths:
     - vllm_gr/v1/engine/
     - vllm_gr/v1/core/
+    upstream_paths:
+    - vllm/v1/core/sched/
+    - vllm/v1/engine/
+    test_paths:
+    - tests/v1/engine/test_async_scheduling_scheduler.py
+    - tests/v1/engine/test_gr_admission_queue.py
+    - tests/v1/engine/test_gr_async_scheduler.py
+    import_check: import vllm_gr.v1.core.sched.beam_async_scheduler
     wave: 1
     risk: high
   beam_proc:
@@ -40,6 +56,13 @@ modules:
   attention:
     local_paths:
     - vllm_gr/v1/attention/
+    upstream_paths:
+    - vllm/v1/attention/
+    test_paths:
+    - tests/contract/test_upstream_patch_contracts.py
+    - tests/kernels/test_gpu_dynamic_beam_model.py
+    - tests/kernels/test_gpu_dynamic_beam_graph_parity.py
+    import_check: import vllm_gr.v1.attention.selector_patch
     wave: 1
     risk: high
   packaging:
@@ -108,6 +131,15 @@ validation:
   test_manifest_sources:
   - .github/workflows/
   precommit: true
+rebase:
+  test_manifest:
+    yaml_dir: .buildkite
+    pipelines: {test-ready.yml: ready}
+    # GR's Ready file also declares GPU steps without agents.queue. Select
+    # the repo-wide CPU step before applying the default CPU queue.
+    skip_patterns: ['^(?!Unit tests$).*']
+    default_queue: cpu
+    queue_map: {cpu: [0, any]}
 ci:
   provider: github_actions
 push:
