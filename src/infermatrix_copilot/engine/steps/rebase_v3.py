@@ -198,7 +198,7 @@ def _git_commit(repo: str | Path, ref: str) -> str:
 
 def _locked_sources(ctx: StepContext, manifest: dict, repo: str,
                     spec: wheel_mod.WheelSpec) -> tuple[str, str, str]:
-    """Validate both vLLM locks and freeze the GR comparison commit."""
+    """Validate both upstream locks and freeze the GR comparison commit."""
     params = _task_params(ctx)
     baseline = str(params.get("last_rebase_commit")
                    or ctx.state.get("last_rebase_upstream_commit") or "")
@@ -209,7 +209,7 @@ def _locked_sources(ctx: StepContext, manifest: dict, repo: str,
     if (ctx.state.get("upstream_commit")
             and target != ctx.state["upstream_commit"]):
         raise wheel_mod.WheelInstallError(
-            "selected vLLM commit does not match the locked candidate")
+            "selected upstream commit does not match the locked candidate")
     baseline_ref = _baseline_ref(manifest)
     gr_baseline = _git_commit(repo, baseline_ref)
     expected = (ctx.state.get("baseline_repo_commit")
@@ -233,7 +233,7 @@ def _record_wheel_identity(ctx: StepContext, spec: wheel_mod.WheelSpec,
     if not identity or Path(identity["prefix"]).resolve() != Path(venv).resolve():
         raise wheel_mod.WheelInstallError(
             f"{role} wheel identity verification failed for {commit} in {venv}")
-    receipt = {**identity, "vllm_commit": commit, "gr_checkout": str(repo),
+    receipt = {**identity, "upstream_commit": commit, "gr_checkout": str(repo),
                "gr_commit": _git_commit(repo, "HEAD"), "phase": phase}
     if not receipt["gr_commit"]:
         raise wheel_mod.WheelInstallError(f"{role} GR checkout has no valid HEAD")
@@ -1272,7 +1272,7 @@ async def _v3_wheel(ctx: StepContext) -> StepResult:
             force_commit=locked_target or _task_params(ctx).get("force_upstream_commit", ""))
         if locked_target and found != locked_target:
             raise wheel_mod.WheelInstallError(
-                "selected vLLM commit does not match the locked candidate")
+                "selected upstream commit does not match the locked candidate")
         # the selection contract ends with the package INSTALLED at the
         # picked commit in the TARGET venv — otherwise stale extensions or
         # a different installed version drive every later module check.

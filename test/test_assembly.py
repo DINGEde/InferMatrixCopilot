@@ -1095,11 +1095,11 @@ def test_v3_locked_baseline_only_runs_in_verified_lane(locked_v3_case, baseline_
     assert result.ok, result.summary
     state = Substate(ctx.run_dir, "locked-test").read()
     provenance = state["wheel_provenance"]
-    assert provenance["candidate"]["vllm_commit"] == target_wheel
+    assert provenance["candidate"]["upstream_commit"] == target_wheel
     if baseline_state == "verified":
         assert calls == [False, True]
         assert state["tests"]["pipeline"]["skipped"] == 1
-        assert provenance["baseline"]["vllm_commit"] == baseline_wheel
+        assert provenance["baseline"]["upstream_commit"] == baseline_wheel
         assert provenance["baseline"]["gr_commit"] == gr_baseline
     else:
         assert calls == [False]

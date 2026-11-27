@@ -1,6 +1,6 @@
 # engine/steps/rebase_v3.py —— 规范
 
-<!-- verified-against: 2026-11-26 -->
+<!-- verified-against: 2026-11-27 -->
 
 `LOC ~2660 · step 库（v3 rebase 装配层） · refactor-status: oversized`
 
@@ -28,6 +28,10 @@ step —— 薄的受治理 wrapper，substate-first、类型化失败、发布�
 `_adapter_manifest/_substate/_task_params`（被 `rebase_knowledge` import）、
 `manifest_job_to_test_job`（golden 测试）、`_build_backends`（含 `doc_search`/`doc_read`：复用 review 流程同一套 `KnowledgeDocs` 视图，按 adapter manifest 的 `knowledge.repo_subdir` 限定仓库）（read-compat
 测试）、`_make_ci_client`（模块级工厂，测试注入 fake 客户端）。
+
+双 wheel 校验将候选 / 基线回执写入 `wheel_provenance`，并记录
+`wheel_identity_verified` trace；回执以通用 `upstream_commit` 标识依赖提交，
+另记 `gr_checkout`、`gr_commit` 和 `phase`。它不更名旧 golden 或父协议字段。
 
 ## 不变量
 - **A4**：12 个 step 全部 `@step(...)` 就地自注册；`when:` 门**只**读
