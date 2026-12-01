@@ -1,4 +1,4 @@
-# GR review support authorized by the repository maintainer.
+# GR review and local runtime alignment.
 name: vllm_gr
 status: active
 created_by: human
@@ -12,7 +12,15 @@ repo:
   - vllm_gr
   - JiusiServe/vllm-gr
   default_branch: main
+  remote: upstream
+  rebase_branch: ${VLLM_GR_REBASE_BRANCH}
   language: python
+  venv: ${VLLM_GR_VENV}
+upstream:
+  kind: fork_tracking
+  repo_path: ${VLLM_GR_UPSTREAM_REPO}
+  remote: origin
+  target_branch: releases/v0.31.0
 knowledge:
   source: vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b
   repo_subdir: repos/vllm-gr
@@ -23,6 +31,18 @@ modules:
     local_paths:
     - vllm_gr/v1/engine/
     - vllm_gr/v1/core/
+    - tests/v1/engine/test_async_scheduling_scheduler.py
+    - tests/v1/engine/test_gr_admission_queue.py
+    - tests/v1/engine/test_gr_async_scheduler.py
+    - tests/contract/test_engine_core_protocol_contracts.py
+    upstream_paths:
+    - vllm/v1/core/sched/
+    - vllm/v1/engine/
+    test_paths:
+    - tests/v1/engine/test_async_scheduling_scheduler.py
+    - tests/v1/engine/test_gr_admission_queue.py
+    - tests/v1/engine/test_gr_async_scheduler.py
+    import_check: import vllm_gr.v1.core.sched.beam_async_scheduler
     wave: 1
     risk: high
   beam_proc:
@@ -40,6 +60,16 @@ modules:
   attention:
     local_paths:
     - vllm_gr/v1/attention/
+    - tests/contract/test_upstream_patch_contracts.py
+    - tests/v1/test_ascend_compat.py
+    upstream_paths:
+    - vllm/v1/attention/
+    test_paths:
+    - tests/contract/test_upstream_patch_contracts.py
+    - tests/v1/test_ascend_compat.py
+    - tests/kernels/test_gpu_dynamic_beam_model.py
+    - tests/kernels/test_gpu_dynamic_beam_graph_parity.py
+    import_check: import vllm_gr.v1.attention.selector_patch
     wave: 1
     risk: high
   packaging:
@@ -147,6 +177,46 @@ validation:
   test_manifest_sources:
   - .github/workflows/
   precommit: true
+rebase:
+  lock_name: vllm-gr-rebase
+  wheel:
+    package: vllm
+    index_url_template: https://wheels.vllm.ai/{commit}/{variant}/{package}/
+    variant: cu130
+    arch: x86_64
+    import_check_modules: [vllm._C_stable_libtorch]
+    artifacts_by_commit:
+      ced6857afa0ea7b2e3f0846a62e1394e90f15607:
+        version: "0.30.0"
+        url: https://wheels.vllm.ai/ced6857afa0ea7b2e3f0846a62e1394e90f15607/vllm-0.30.0-cp38-abi3-manylinux_2_28_x86_64.whl
+        sha256: ef52ee58c410ead0b8afb190838fa4cbcb52075596f67862a03859d984966ac4
+      db9527a46873454610df6dbedf79a36d6bf1a7f6:
+        version: "0.31.0"
+        url: https://wheels.vllm.ai/db9527a46873454610df6dbedf79a36d6bf1a7f6/vllm-0.31.0-cp38-abi3-manylinux_2_28_x86_64.whl
+        sha256: 39132b433967f0962d03d8a5f633b9bee6b32708f566c7d5637b79f8d0ef3433
+    pin:
+      dockerfile: .github/vllm-upstream.json
+      # The prepared GR lock already records the candidate wheel URL and hash.
+      # Match the vLLM commit member without rewriting the wheel URL.
+      url_pattern: '"commit": "[0-9a-f]{40}"'
+      url_template: '"commit": "{commit}"'
+      commit_env_var: VLLM_PRECOMPILED_WHEEL_COMMIT
+  precommit:
+    # The manifest job already runs CPU L1. Run the static hooks separately.
+    command: SKIP=run-tests python -m pre_commit run --all-files
+    timeout_sec: 600
+    retry_once: false
+  testing:
+    pytest_command: python -m pytest
+    module_timeout_sec: 180
+  test_manifest:
+    yaml_dir: .buildkite
+    pipelines: {test-ready.yml: ready}
+    # GR's Ready file also declares GPU steps without agents.queue. Select
+    # the repo-wide CPU step before applying the default CPU queue.
+    skip_patterns: ['^(?!Unit tests$).*']
+    default_queue: cpu
+    queue_map: {cpu: [0, any]}
 ci:
   provider: github_actions
 push:

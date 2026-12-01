@@ -58,6 +58,7 @@
 | [`contributing/DOCSTRING_STYLE.md`](contributing/DOCSTRING_STYLE.md) | docstring 约定 |
 | [`knowledge/writing.md`](knowledge/writing.md) | **怎么写和更新知识库**——落盘位置、页面类型、copilot 怎么消费、两道门禁 |
 | [`contributing/release-maintenance.md`](contributing/release-maintenance.md) | vLLM-Omni 发版漂移审计（`imupdate` 底层） |
+| [`contributing/vllm-gr-upstream-discovery.md`](contributing/vllm-gr-upstream-discovery.md) | vLLM-GR 只读上游版本发现、显式基线输入与合入前测试 |
 | [`knowledge/templates/`](knowledge/templates/README.md) | 可直接复制的知识页模板（7 种页型，各自对照一篇 vLLM-Omni 实页） |
 
 ## evaluation/ —— 测量（冻结记录）

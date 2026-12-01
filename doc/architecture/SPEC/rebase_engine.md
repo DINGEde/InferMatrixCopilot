@@ -1,6 +1,6 @@
 # rebase_engine/ —— 规范
 
-<!-- verified-against: 2026-11-26 -->
+<!-- verified-against: 2026-11-27 -->
 
 `LOC ~9530（30 个模块） · repo-rebase-v3 的原生 rebase 引擎 · refactor-status: ok`
 
@@ -253,7 +253,10 @@ GPU 进程执行 SIGINT→SIGTERM→SIGKILL 阶梯。`module_pytest.py` 现在�
   强制路径：attempt 在飞时 task 被取消（`CancelledError`）同样先标
   `interrupted` 再抛；此外在飞期间注册一个停机钩子（`in_flight` 守卫：attempt
   已返回则让位给协作式判定），工作线程调用它得到同一份痕迹。标记幂等：
-  已是 `interrupted` 不重复写、不重复记事件。
+  已是 `interrupted` 不重复写、不重复记事件。模块闭包内的互斥锁串行化
+  read → 状态写入 → trace → agent 日志，停机线程与协作 / 取消路径并发时
+  只完成一次转换；后来的调用必须等前次 trace 落盘后才能返回。停机钩子
+  执行前已释放 lifecycle 锁，Substate / RunTrace 的内部写锁不回调此转换。
 - `rebase_v3._v3_module_rebase` 对 `interrupted` 返回 `StepResult(False,
   BLOCKED, …)`（状态更新 `module_<m>_status=interrupted`），run 以 interrupted
   收口而不是推进到下一个兄弟；substate 短路**只**接受 done/skipped，所以

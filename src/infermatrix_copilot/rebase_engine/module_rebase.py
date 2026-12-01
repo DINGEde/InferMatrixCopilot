@@ -11,6 +11,7 @@ the adaptive-guidance knowledge layer is best-effort via hooks."""
 from __future__ import annotations
 
 import asyncio
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
@@ -537,27 +538,30 @@ async def rebase_module(
     # unwind) writes the same mark. Idempotent by construction.
     debug_attempts = 0
     in_flight = False  # True only while an attempt is awaited (the hook's guard)
+    interruption_lock = threading.Lock()
 
     def _mark_interrupted(req: ShutdownRequest | None) -> dict:
-        signal_name = req.signal_name if req is not None else "cancelled"
-        current = (substate.read().get("modules") or {}).get(module) or {}
-        if current.get("status") == "interrupted":
-            return current
-        outcome = {"status": "interrupted", "exit_code": -1,
-                   "debug_attempts": debug_attempts, "turns": 0,
-                   "interrupted_by": signal_name,
-                   "summary": (f"interrupted by {signal_name} while the module "
-                               f"agent was running; resume re-runs it")}
-        substate.update({"modules": {module: outcome}})
-        if trace is not None:
-            trace.record("module_interrupted", step=f"rebase.module.{module}",
-                         signal=signal_name, debug_attempts=debug_attempts)
-        try:
-            _append_agent_log(agent_log, f"\nModule interrupted by {signal_name}; "
-                              "resume re-runs this module.\n")
-        except OSError:
-            pass
-        return outcome
+        # The worker hook and event-loop unwind must finish the same transition.
+        with interruption_lock:
+            signal_name = req.signal_name if req is not None else "cancelled"
+            current = (substate.read().get("modules") or {}).get(module) or {}
+            if current.get("status") == "interrupted":
+                return current
+            outcome = {"status": "interrupted", "exit_code": -1,
+                       "debug_attempts": debug_attempts, "turns": 0,
+                       "interrupted_by": signal_name,
+                       "summary": (f"interrupted by {signal_name} while the module "
+                                   f"agent was running; resume re-runs it")}
+            substate.update({"modules": {module: outcome}})
+            if trace is not None:
+                trace.record("module_interrupted", step=f"rebase.module.{module}",
+                             signal=signal_name, debug_attempts=debug_attempts)
+            try:
+                _append_agent_log(agent_log, f"\nModule interrupted by {signal_name}; "
+                                  "resume re-runs this module.\n")
+            except OSError:
+                pass
+            return outcome
 
     def _hook(req: ShutdownRequest) -> None:
         # the worker thread's view: only an attempt that is still running

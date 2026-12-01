@@ -415,6 +415,66 @@ def test_module_shutdown_hook_ignores_an_attempt_that_already_returned(
     assert list(trace.events("module_interrupted")) == []
 
 
+def test_concurrent_module_interrupt_waits_for_the_single_trace(tmp_path, monkeypatch):
+    """A second caller cannot return while the first transition's trace is pending."""
+    entered_trace = threading.Event()
+    release_trace = threading.Event()
+    second_started = threading.Event()
+    second_finished = threading.Event()
+    errors = []
+    observed = {}
+
+    async def in_flight():
+        [hook] = list(lifecycle._shutdown_hooks)
+        req = lifecycle.ShutdownRequest(signum=signal.SIGTERM)
+
+        def invoke(*, second=False):
+            if second:
+                second_started.set()
+            try:
+                hook(req)
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                if second:
+                    second_finished.set()
+
+        first = threading.Thread(target=invoke)
+        second = threading.Thread(target=invoke, kwargs={"second": True})
+        first.start()
+        try:
+            assert entered_trace.wait(2)
+            second.start()
+            assert second_started.wait(2)
+            returned_before_trace = second_finished.wait(0.1)
+        finally:
+            release_trace.set()
+            first.join(2)
+            if second.ident is not None:
+                second.join(2)
+        assert not first.is_alive() and not second.is_alive()
+        assert not errors
+        observed["returned_before_trace"] = returned_before_trace
+        lifecycle.request_shutdown(signal.SIGTERM)
+        return {"done": False, "text": "cut", "turns": 1, "plan_done": False}
+
+    monkeypatch.setattr(lifecycle, "_shutdown_worker", lambda *a, **kw: None)
+    run, sub, trace = _module_setup(tmp_path, monkeypatch, [in_flight])
+    record = trace.record
+
+    def paused_record(kind, **fields):
+        if kind == "module_interrupted":
+            entered_trace.set()
+            assert release_trace.wait(2)
+        record(kind, **fields)
+
+    monkeypatch.setattr(trace, "record", paused_record)
+    assert run()["status"] == "interrupted"
+    assert not observed["returned_before_trace"]
+    assert sub.read()["modules"]["mod"]["status"] == "interrupted"
+    assert len(list(trace.events("module_interrupted"))) == 1
+
+
 # -- step + wave gate + resume --------------------------------------------------------
 
 def test_wave_gate_treats_interrupted_as_not_done(tmp_path, settings, trace):
