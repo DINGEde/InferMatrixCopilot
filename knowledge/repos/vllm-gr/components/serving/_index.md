@@ -1,34 +1,29 @@
 ---
-title: OpenAI beam serving entry
+title: Beam search serving entry
 created: '2026-09-30'
-updated: '2026-09-30'
+updated: '2026-12-01'
 type: index
 tags:
 - vllm-gr
 - serving
 sources:
-- JiusiServe/vllm-gr@a05103dc16c7b8dfd2213b73c5ee2d4f28cb6fee:vllm_gr/entrypoints/openai/serving_engine.py
-- JiusiServe/vllm-gr@a05103dc16c7b8dfd2213b73c5ee2d4f28cb6fee:vllm_gr/entrypoints/openai/serving_models.py
-- JiusiServe/vllm-gr@a05103dc16c7b8dfd2213b73c5ee2d4f28cb6fee:vllm_gr/entrypoints/openai/beam_search_patch.py
-- JiusiServe/vllm-gr@a05103dc16c7b8dfd2213b73c5ee2d4f28cb6fee:vllm_gr/entrypoints/openai/beam_proc_manager.py
+- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:vllm_gr/entrypoints/gr.py
 ---
 
-# OpenAI beam serving
+# Beam search serving
 
 ## When to use this entry
 
-OpenAI-facing beam request and response handling, BeamProc startup, API-server final delivery, metrics and cancellation.
+Offline, OpenAI HTTP and gRPC Beam entrypoints, request conversion, output, cancellation and cleanup.
 
-Source scopes: `vllm_gr/entrypoints/`.
+Source scopes are `vllm_gr/entrypoints/`.
 
 ## Outside this owner
 
-Other source owners are listed in the [component map](../_index.md); repository identity and version constraints belong to the [repository entry](../../_index.md).
+Other source owners are listed in the [component map](../_index.md). Repository identity and version constraints are in the [repository entry](../../_index.md).
 
 ## Contents
 
 | Task | Entry | Purpose |
 |---|---|---|
-| Trace source, data flow and validation | [Architecture](architecture.md) | Pinned source map and compact Direct review map |
-
-Focused tests: `tests/test_serving_beam_lifecycle.py`, `tests/test_serving_models_beamproc_startup.py`, `tests/test_prometheus_beam_search_metrics.py`.
+| Trace source, data flow and validation | [Architecture](architecture.md) | Source map and focused tests for Direct review |

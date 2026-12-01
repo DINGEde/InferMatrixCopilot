@@ -1,39 +1,39 @@
 ---
 title: Beam attention runtime architecture
 created: '2026-09-30'
-updated: '2026-09-30'
+updated: '2026-12-01'
 type: architecture
 tags:
 - vllm-gr
 - attention-runtime
 sources:
-- JiusiServe/vllm-gr@a05103dc16c7b8dfd2213b73c5ee2d4f28cb6fee:vllm_gr/v1/attention/backends/beam_attn_gpu.py
-- JiusiServe/vllm-gr@a05103dc16c7b8dfd2213b73c5ee2d4f28cb6fee:vllm_gr/v1/attention/backends/beam_attn_metadata.py
+- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:vllm_gr/v1/attention/selector_patch.py
+- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:vllm_gr/v1/attention/backends/beam_attn_metadata.py
+- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:vllm_gr/v1/attention/backends/beam_attn_gpu.py
+- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:vllm_gr/v1/attention/backends/beam_attn_npu.py
+- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:vllm_gr/v1/attention/backends/beam_attn_npu_xllm.py
+- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:docs/design/feature/cuda_decode_attention.md
+- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:docs/design/feature/npu_decode_execution.md
 ---
 
 # Beam attention runtime architecture
 
 ## Responsibilities and boundary
 
-GPU/NPU beam attention execution and the metadata that describes ordinary, prefix and suffix query/cache layouts.
-
-## Source and entrypoints
-
-- `vllm_gr/v1/attention/backends/beam_attn_gpu.py`
-- `vllm_gr/v1/attention/backends/beam_attn_metadata.py`
+The selector chooses attention backends. The Beam backend builds metadata for query rows, paged prompt KV, per-beam suffix KV and output placement. Device-specific forward paths consume that metadata.
 
 ## Data flow
 
-Metadata partitions standard and beam queries and supplies cache geometry. GPU attention evaluates standard queries and prefix/suffix beam attention, merges their states and writes into the caller-owned output. Platform and FlashAttention-version branches can have different shape and ownership contracts.
+CUDA splits or uses native prefix attention independently of its fused or packed suffix choice. Ascend can use xllm XAttention for eligible homogeneous Decode, with cascade for other valid inputs. The Ascend stage runner selects KV reorder independently of attention execution. [CUDA Decode attention](https://github.com/vllm-project/vllm-gr/blob/82f3d9525097662fafcdb23c0aee67390729b00b/docs/design/feature/cuda_decode_attention.md) · [Ascend Decode execution](https://github.com/vllm-project/vllm-gr/blob/82f3d9525097662fafcdb23c0aee67390729b00b/docs/design/feature/npu_decode_execution.md)
 
 ## Direct review map
 
-Read `vllm_gr/v1/attention/backends/beam_attn_metadata.py` for query indices and cache geometry, then `beam_attn_gpu.py` for prefix/suffix kernels, LSE layouts and output writes. Check ordinary and grouped queries, supported FlashAttention versions, causal suffix lengths and caller output ownership. Inspect platform-specific peers before extending a GPU conclusion to NPU.
-
-Focused tests: `tests/test_beam_attention_metadata.py`.
+- For selection, read `vllm_gr/v1/attention/selector_patch.py` and trace native argument forwarding and CUSTOM routing against the installed vLLM. Inspect `tests/contract/test_upstream_patch_contracts.py`.
+- For layouts and execution, follow `vllm_gr/v1/attention/backends/beam_attn_metadata.py` and `beam_attn.py` into `beam_attn_gpu.py` or Ascend's `beam_attn_npu.py` and `beam_attn_npu_xllm.py`. Check ordinary and mixed rows, cache layout, output ownership, and invalid inputs before cache writes.
+- Use `tests/v1/attention/test_beam_attention_metadata.py` for layout and `tests/v1/attention/test_beam_attention_platform_execution.py` for dispatch. Use `tests/kernels/attention/test_beam_short_suffix.py` for CUDA suffix behavior or `tests/kernels/test_beam_attn_npu_xllm_parity.py` for Ascend xllm versus cascade.
 
 ## Validation
 
-Use the target head's declared dependency versions and test selectors. Bind evidence to that head; a missing native build or incompatible environment is a validation gap.
+Record the platform and backend exercised by device tests. For graph shape or replay changes, also follow the [ModelRunner review map](../model-runner/architecture.md).
 
 See the [owner entry](_index.md) and [component map](../_index.md) for neighboring boundaries.

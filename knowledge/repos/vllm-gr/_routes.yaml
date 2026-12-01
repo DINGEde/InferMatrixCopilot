@@ -9,38 +9,37 @@ owners:
   - scheduling
   - beam plan
   - beam cache
-  - ce
   scope_prefixes:
   - vllm_gr/v1/engine/
   - vllm_gr/v1/core/
+  - tests/v1/engine/
+  - tests/contract/test_engine_core_protocol_contracts.py
 - owner: beam-proc
   path: repos/vllm-gr/components/beam-proc/architecture.md
   signals:
-  - beamproc
-  - beam proc
-  - bp
-  - rust worker
-  - shared memory
-  - sharedmem
-  - iceoryx
-  - transport
+  - beam session
+  - beam state
+  - beam reorder
+  - beam dispatch
+  - beam batch
   scope_prefixes:
-  - rust/beam-proc/
-  - rust/ce-transport/
-  - rust/examples/
+  - vllm_gr/v1/beam/
+  - tests/v1/beam/
+  - tests/contract/test_beam_batch_contracts.py
 - owner: serving
   path: repos/vllm-gr/components/serving/architecture.md
   signals:
   - serving
   - openai
+  - grpc
   - chat completion
   - streaming
   - sse
   - beam stream
   - beam metrics
-  - response
   scope_prefixes:
   - vllm_gr/entrypoints/
+  - tests/entrypoints/
 - owner: attention
   path: repos/vllm-gr/components/attention/architecture.md
   signals:
@@ -53,14 +52,38 @@ owners:
   - kv cache
   scope_prefixes:
   - vllm_gr/v1/attention/
+  - tests/v1/attention/
+- owner: platforms
+  path: repos/vllm-gr/components/platforms/architecture.md
+  signals:
+  - gr platform
+  - platform plugin
+  - native platform
+  - cuda platform
+  - ascend platform
+  - runtime version
+  scope_prefixes:
+  - vllm_gr/platforms/
+  - tests/platforms/
+- owner: model-runner
+  path: repos/vllm-gr/components/model-runner/architecture.md
+  signals:
+  - modelrunner
+  - model runner
+  - stage hooks
+  - worker readiness
+  scope_prefixes:
+  - vllm_gr/v1/worker/
+  - tests/v1/worker/
+  - tests/kernels/test_gpu_beam_stage_lifecycle.py
+  - tests/kernels/test_v2_multibatch_graphs.py
 - owner: packaging
   path: repos/vllm-gr/components/packaging/architecture.md
   signals:
   - packaging
   - wheel
-  - cargo
-  - native library
-  - build
+  - buildkite
+  - ci pipeline
   - pre commit
   - installation
   scope_prefixes:
@@ -68,8 +91,11 @@ owners:
   - pyproject.toml
   - MANIFEST.in
   - requirements/
-  - rust/Cargo.
+  - .buildkite/
   - .github/workflows/
   - .pre-commit-config.yaml
   - tools/pre_commit/
+  - tools/packaging/
+  - tools/ci/
+  - tests/ci/
   - tests/packaging/

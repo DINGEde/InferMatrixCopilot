@@ -1,43 +1,38 @@
 ---
-title: OpenAI beam serving architecture
+title: Beam search serving architecture
 created: '2026-09-30'
-updated: '2026-09-30'
+updated: '2026-12-01'
 type: architecture
 tags:
 - vllm-gr
 - serving
 sources:
-- JiusiServe/vllm-gr@a05103dc16c7b8dfd2213b73c5ee2d4f28cb6fee:vllm_gr/entrypoints/openai/serving_engine.py
-- JiusiServe/vllm-gr@a05103dc16c7b8dfd2213b73c5ee2d4f28cb6fee:vllm_gr/entrypoints/openai/serving_models.py
-- JiusiServe/vllm-gr@a05103dc16c7b8dfd2213b73c5ee2d4f28cb6fee:vllm_gr/entrypoints/openai/beam_search_patch.py
-- JiusiServe/vllm-gr@a05103dc16c7b8dfd2213b73c5ee2d4f28cb6fee:vllm_gr/entrypoints/openai/beam_proc_manager.py
+- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:vllm_gr/entrypoints/gr.py
+- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:vllm_gr/entrypoints/beam_search/client.py
+- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:vllm_gr/entrypoints/openai/beam_search_patch.py
+- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:vllm_gr/entrypoints/openai/completion_batch_patch.py
+- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:vllm_gr/entrypoints/grpc/serving.py
+- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:docs/serving/README.md
 ---
 
-# OpenAI beam serving architecture
+# Beam search serving architecture
 
 ## Responsibilities and boundary
 
-OpenAI-facing beam request and response handling, BeamProc startup, API-server final delivery, metrics and cancellation.
-
-## Source and entrypoints
-
-- `vllm_gr/entrypoints/openai/serving_engine.py`
-- `vllm_gr/entrypoints/openai/serving_models.py`
-- `vllm_gr/entrypoints/openai/beam_search_patch.py`
-- `vllm_gr/entrypoints/openai/beam_proc_manager.py`
+Serving converts caller input into a Beam request, submits to EngineCore, and maps terminal results and failures to the calling interface. The [EngineCore owner](../engine-core/architecture.md) covers admission, execution lifetime and resource retirement.
 
 ## Data flow
 
-Serving creates beam requests and communicates with EngineCore. The BeamProc manager owns executable startup and readiness; serving consumes engine/BP results and turns them into API responses. Request cancellation, iterator failure and terminal result cleanup must retain their user-visible behavior.
+Offline `GRLLM.beam_search()` submits a logical batch. HTTP completions group eligible non-streaming prompt lists and can fall back to independent sessions. HTTP chat submits a single-prompt session. The gRPC `GenerateBatch` path accepts token input and returns candidates grouped by input. [Serving endpoints](https://github.com/vllm-project/vllm-gr/blob/82f3d9525097662fafcdb23c0aee67390729b00b/docs/serving/README.md) · [HTTP Beam completions](https://github.com/vllm-project/vllm-gr/blob/82f3d9525097662fafcdb23c0aee67390729b00b/docs/serving/completions.md) · [gRPC](https://github.com/vllm-project/vllm-gr/blob/82f3d9525097662fafcdb23c0aee67390729b00b/docs/serving/grpc.md)
 
 ## Direct review map
 
-Read `serving_engine.py` for request ownership, beam result consumption, final cleanup and metrics; `beam_search_patch.py` for upstream API signatures and streaming delegation; `serving_models.py` and `beam_proc_manager.py` for native process startup. Check stream options, error and cancellation paths against the supported vLLM version rather than an unrelated installed release.
-
-Focused tests: `tests/test_serving_beam_lifecycle.py`, `tests/test_serving_models_beamproc_startup.py`, `tests/test_prometheus_beam_search_metrics.py`.
+- For HTTP routing, read `vllm_gr/entrypoints/openai/beam_search_patch.py`, `serving_engine.py` and `completion_batch_patch.py`. Check eligibility and fallback, prompt-to-result order, and error or cancellation behavior.
+- For shared submission and cleanup, follow `vllm_gr/entrypoints/beam_search/client.py` with its input and output processors. For offline callers start at `vllm_gr/entrypoints/gr.py`. For token-input or binary results start at `vllm_gr/entrypoints/grpc/serving.py`.
+- Focused tests are `tests/entrypoints/openai/test_completion_batch_patch.py`, `tests/entrypoints/beam_search/test_beam_search_client.py`, `tests/entrypoints/gr/test_offline_beam_search.py`, and `tests/entrypoints/grpc/test_grpc_entry.py`. Pick the test for the changed entrypoint.
 
 ## Validation
 
-Use the target head's declared dependency versions and test selectors. Bind evidence to that head; a missing native build or incompatible environment is a validation gap.
+Pair direct entrypoint tests with a model request when the change crosses into scheduling or device output. Use the [Beam session contracts](../beam-proc/architecture.md) to check request and result shapes.
 
 See the [owner entry](_index.md) and [component map](../_index.md) for neighboring boundaries.

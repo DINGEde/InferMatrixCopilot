@@ -13,13 +13,13 @@ from infermatrix_copilot.sdk.v1 import (
 )
 
 
-HEAD = "abe0335e4823fa5c2564471d761194b44c66abff"
+HEAD = "82f3d9525097662fafcdb23c0aee67390729b00b"
 
 
 def request(alias, paths, title="Update implementation", body=""):
     return DirectReviewRequest(
         review_id="gr-review-424",
-        repository=RepositoryRef(alias=alias, full_name="JiusiServe/vllm-gr"),
+        repository=RepositoryRef(alias=alias, full_name="vllm-project/vllm-gr"),
         pr_number=424,
         expected_head_sha=HEAD,
         title=title,
@@ -30,12 +30,26 @@ def request(alias, paths, title="Update implementation", body=""):
 
 @pytest.mark.parametrize("alias", ["vllm-gr", "vllm_gr"])
 @pytest.mark.parametrize("path,owner", [
-    ("vllm_gr/v1/engine/core.py", "engine-core"),
-    ("rust/beam-proc/src/worker/io_worker.rs", "beam-proc"),
-    ("rust/ce-transport/src/lib.rs", "beam-proc"),
-    ("vllm_gr/entrypoints/openai/serving_engine.py", "serving"),
-    ("vllm_gr/v1/attention/backends/beam_attn_gpu.py", "attention"),
+    ("vllm_gr/v1/core/sched/beam_async_scheduler.py", "engine-core"),
+    ("tests/v1/engine/test_gr_async_scheduler.py", "engine-core"),
+    ("vllm_gr/v1/beam/session.py", "beam-proc"),
+    ("tests/v1/beam/test_beam_request_unit.py", "beam-proc"),
+    ("tests/contract/test_beam_batch_contracts.py", "beam-proc"),
+    ("vllm_gr/entrypoints/grpc/serving.py", "serving"),
+    ("tests/entrypoints/grpc/test_grpc_entry.py", "serving"),
+    ("vllm_gr/v1/attention/selector_patch.py", "attention"),
+    ("tests/v1/attention/test_beam_attention_metadata.py", "attention"),
+    ("vllm_gr/platforms/cuda/platform.py", "platforms"),
+    ("vllm_gr/platforms/ascend/platform.py", "platforms"),
+    ("tests/platforms/test_runtime_versions.py", "platforms"),
+    ("vllm_gr/v1/worker/cuda/v1/model_runner.py", "model-runner"),
+    ("vllm_gr/v1/worker/cuda/v2/model_runner.py", "model-runner"),
+    ("vllm_gr/v1/worker/npu/worker.py", "model-runner"),
+    ("tests/v1/worker/test_model_runner_stage_binding.py", "model-runner"),
+    ("tests/kernels/test_v2_multibatch_graphs.py", "model-runner"),
     ("setup.py", "packaging"),
+    ("tools/packaging/git_version.py", "packaging"),
+    (".buildkite/test-cuda-ready.yml", "packaging"),
 ])
 def test_gr_sdk_accepts_repository_and_routes_the_changed_owner(alias, path, owner):
     client = DirectClient()
@@ -54,13 +68,12 @@ def test_gr_sdk_accepts_repository_and_routes_the_changed_owner(alias, path, own
     ).sha256 == route.document.sha256
 
 
-def test_gr_beamproc_review_keeps_exact_routes_and_head_validation():
+def test_gr_review_keeps_exact_routes_and_head_validation():
     client = DirectClient()
     plan = client.plan(request(
         "vllm-gr",
-        ["vllm_gr/v1/engine/core.py", "rust/ce-transport/src/lib.rs", "setup.py"],
-        title="Optimize BeamProc scheduling and add Rust shared-memory transport",
-        body="Move EngineCore TX/RX workers into Rust. Build and package the native library.",
+        ["vllm_gr/v1/engine/core.py", "vllm_gr/v1/beam/session.py", "setup.py"],
+        title="Update EngineCore scheduling, Beam session state and wheel metadata",
     ))
 
     assert 1 <= len(plan.knowledge_routes) <= 3
@@ -79,13 +92,26 @@ def test_gr_beamproc_review_keeps_exact_routes_and_head_validation():
     assert not client.validate(replace(completion, evidence_head_sha="b" * 40)).review_complete
 
 
-def test_gr_mcp_and_sdk_use_the_same_repository_routes():
+@pytest.mark.parametrize("repo, path, focused_test", [
+    (
+        "vllm-project/vllm-gr",
+        "vllm_gr/v1/worker/cuda/v2/gpu_model_runner_v2_patch.py",
+        "tests/v1/worker/test_gpu_model_runner_v2_patch.py",
+    ),
+    (
+        "JiusiServe/vllm-gr",
+        "vllm_gr/v1/attention/selector_patch.py",
+        "tests/v1/attention/test_beam_attention_metadata.py",
+    ),
+])
+def test_gr_mcp_and_sdk_use_the_same_repository_routes(repo, path, focused_test):
     from infermatrix_copilot.direct_routing import direct_review_plan
 
-    path = "vllm_gr/v1/engine/core.py"
     sdk = DirectClient().plan(request("vllm-gr", [path]))
-    mcp = direct_review_plan("JiusiServe/vllm-gr", changed_files=[path])
+    mcp = direct_review_plan(repo, changed_files=[path])
     assert [route.owner for route in sdk.knowledge_routes] == [
         route["owner"] for route in mcp["knowledge_routes"]
     ]
+    assert focused_test in sdk.knowledge_routes[0].quick_map
+    assert focused_test in mcp["knowledge_routes"][0]["quick_map"]
 

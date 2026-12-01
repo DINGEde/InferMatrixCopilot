@@ -6,7 +6,7 @@ schema_version: 1
 capabilities: []
 repo:
   path: ${VLLM_GR_REPO}
-  full_name: JiusiServe/vllm-gr
+  full_name: vllm-project/vllm-gr
   aliases:
   - vllm-gr
   - vllm_gr
@@ -14,7 +14,7 @@ repo:
   default_branch: main
   language: python
 knowledge:
-  source: JiusiServe/vllm-gr@a05103dc16c7b8dfd2213b73c5ee2d4f28cb6fee
+  source: vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b
   repo_subdir: repos/vllm-gr
   briefing_docs:
   - repos/vllm-gr/_index.md
@@ -62,21 +62,51 @@ review_routes:
 - prefix: vllm_gr/v1/core/
   owner: engine-core
   doc: repos/vllm-gr/components/engine-core/architecture.md
-- prefix: rust/beam-proc/
+- prefix: tests/v1/engine/
+  owner: engine-core
+  doc: repos/vllm-gr/components/engine-core/architecture.md
+- prefix: tests/contract/test_engine_core_protocol_contracts.py
+  owner: engine-core
+  doc: repos/vllm-gr/components/engine-core/architecture.md
+- prefix: vllm_gr/v1/beam/
   owner: beam-proc
   doc: repos/vllm-gr/components/beam-proc/architecture.md
-- prefix: rust/ce-transport/
+- prefix: tests/v1/beam/
   owner: beam-proc
   doc: repos/vllm-gr/components/beam-proc/architecture.md
-- prefix: rust/examples/
+- prefix: tests/contract/test_beam_batch_contracts.py
   owner: beam-proc
   doc: repos/vllm-gr/components/beam-proc/architecture.md
 - prefix: vllm_gr/entrypoints/
   owner: serving
   doc: repos/vllm-gr/components/serving/architecture.md
+- prefix: tests/entrypoints/
+  owner: serving
+  doc: repos/vllm-gr/components/serving/architecture.md
 - prefix: vllm_gr/v1/attention/
   owner: attention
   doc: repos/vllm-gr/components/attention/architecture.md
+- prefix: tests/v1/attention/
+  owner: attention
+  doc: repos/vllm-gr/components/attention/architecture.md
+- prefix: vllm_gr/platforms/
+  owner: platforms
+  doc: repos/vllm-gr/components/platforms/architecture.md
+- prefix: tests/platforms/
+  owner: platforms
+  doc: repos/vllm-gr/components/platforms/architecture.md
+- prefix: vllm_gr/v1/worker/
+  owner: model-runner
+  doc: repos/vllm-gr/components/model-runner/architecture.md
+- prefix: tests/v1/worker/
+  owner: model-runner
+  doc: repos/vllm-gr/components/model-runner/architecture.md
+- prefix: tests/kernels/test_gpu_beam_stage_lifecycle.py
+  owner: model-runner
+  doc: repos/vllm-gr/components/model-runner/architecture.md
+- prefix: tests/kernels/test_v2_multibatch_graphs.py
+  owner: model-runner
+  doc: repos/vllm-gr/components/model-runner/architecture.md
 - prefix: setup.py
   owner: packaging
   doc: repos/vllm-gr/components/packaging/architecture.md
@@ -89,7 +119,7 @@ review_routes:
 - prefix: requirements/
   owner: packaging
   doc: repos/vllm-gr/components/packaging/architecture.md
-- prefix: rust/Cargo.
+- prefix: .buildkite/
   owner: packaging
   doc: repos/vllm-gr/components/packaging/architecture.md
 - prefix: .github/workflows/
@@ -99,6 +129,15 @@ review_routes:
   owner: packaging
   doc: repos/vllm-gr/components/packaging/architecture.md
 - prefix: tools/pre_commit/
+  owner: packaging
+  doc: repos/vllm-gr/components/packaging/architecture.md
+- prefix: tools/packaging/
+  owner: packaging
+  doc: repos/vllm-gr/components/packaging/architecture.md
+- prefix: tools/ci/
+  owner: packaging
+  doc: repos/vllm-gr/components/packaging/architecture.md
+- prefix: tests/ci/
   owner: packaging
   doc: repos/vllm-gr/components/packaging/architecture.md
 - prefix: tests/packaging/

@@ -1,33 +1,29 @@
 ---
-title: EngineCore beam scheduling entry
+title: EngineCore and asynchronous scheduling entry
 created: '2026-09-30'
-updated: '2026-09-30'
+updated: '2026-12-01'
 type: index
 tags:
 - vllm-gr
 - scheduler
 sources:
-- JiusiServe/vllm-gr@a05103dc16c7b8dfd2213b73c5ee2d4f28cb6fee:vllm_gr/v1/engine/core.py
-- JiusiServe/vllm-gr@a05103dc16c7b8dfd2213b73c5ee2d4f28cb6fee:vllm_gr/v1/engine/engine_core_patch.py
-- JiusiServe/vllm-gr@a05103dc16c7b8dfd2213b73c5ee2d4f28cb6fee:vllm_gr/v1/engine/wire.py
+- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:vllm_gr/v1/engine/core.py
 ---
 
-# EngineCore beam scheduling
+# EngineCore and asynchronous scheduling
 
 ## When to use this entry
 
-Python EngineCore admission, beam state and cache ownership, scheduler replies, and the CE side of the BeamProc wire boundary.
+EngineCore session admission, native scheduler ownership, stage receipts, and completion or cancellation.
 
-Source scopes: `vllm_gr/v1/engine/`, `vllm_gr/v1/core/`.
+Source scopes are `vllm_gr/v1/engine/`, `vllm_gr/v1/core/`.
 
 ## Outside this owner
 
-Other source owners are listed in the [component map](../_index.md); repository identity and version constraints belong to the [repository entry](../../_index.md).
+Other source owners are listed in the [component map](../_index.md). Repository identity and version constraints are in the [repository entry](../../_index.md).
 
 ## Contents
 
 | Task | Entry | Purpose |
 |---|---|---|
-| Trace source, data flow and validation | [Architecture](architecture.md) | Pinned source map and compact Direct review map |
-
-Focused tests: `tests/test_beam_request_unit.py`, `tests/test_beamproc_scheduler_unit.py`.
+| Trace source, data flow and validation | [Architecture](architecture.md) | Source map and focused tests for Direct review |
