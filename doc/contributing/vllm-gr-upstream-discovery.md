@@ -48,17 +48,12 @@ release 资产元数据，并核对按提交划分的 wheel 索引；此命令�
 
 `.github/workflows/vllm-gr-upstream-discovery.yml` 的 PR / push 入口只运行离线
 fixture 测试，不依赖官方 GR 当前是否已经有锁。在线 `discover` 是单独的只读
-job，仅由 `workflow_dispatch` 或 `schedule` 执行，输出摘要和 artifact。
+job，由 `workflow_dispatch` 执行，输出摘要和 artifact。
 
 手动输入包括 GR 仓库、基线 ref、该 checkout 内锁的相对路径和可选目标 tag。
-定时默认读取 `vllm-project/vllm-gr:main` 的 `.github/vllm-upstream.json`，
-该锁缺失时明确失败。因此定时服务上线前，需要先确定有效的 GR 基线输入；
-本次迁移不宣称已经启用持续发现或已经通过 Actions 实跑。
-
-手动触发须先在**工具所在仓库**的默认分支注册工作流，再选择候选 ref；定时
-触发也只运行工具仓库默认分支。可以先在已授权 fork 验证，无需先合入 GR 或
-PR #920。默认分支尚未注册时，可先通过 push / PR 的 fixture job 验证候选。
-正式部署后另核对实际 cron、输入身份和只读权限。
+先在**工具所在仓库**的默认分支注册工作流，再选择包含有效基线锁的 GR ref。
+默认锁路径是 `.github/vllm-upstream.json`。启用定时发现前，先确认默认 GR ref
+提供有效锁，并通过手动触发验证输入身份、报告和只读权限。
 
 ```bash
 python -m pytest test/test_vllm_gr_upstream_discovery.py

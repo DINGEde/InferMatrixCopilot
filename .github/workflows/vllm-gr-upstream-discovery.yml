@@ -14,9 +14,6 @@ on:
       - adapters/vllm_gr/upstream_discovery.py
       - tools/discover_vllm_gr_upstream.py
       - test/test_vllm_gr_upstream_discovery.py
-  schedule:
-    # GitHub runs schedules only from this tool repository's default branch.
-    - cron: '17 1 * * *'
   workflow_dispatch:
     inputs:
       gr_repository:
@@ -59,7 +56,7 @@ jobs:
         run: python -m pytest test/test_vllm_gr_upstream_discovery.py
 
   discover:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    if: github.event_name == 'workflow_dispatch'
     needs: fixtures
     runs-on: ubuntu-latest
     timeout-minutes: 10
