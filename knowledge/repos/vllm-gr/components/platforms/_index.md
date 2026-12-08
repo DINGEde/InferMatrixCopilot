@@ -1,11 +1,11 @@
 ---
 title: GR platform integration entry
 created: '2026-12-01'
-updated: '2026-12-01'
+updated: '2026-12-08'
 type: index
 tags: [vllm-gr, execution-platforms]
 sources:
-- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:docs/design/module/platform_backend.md
+- vllm-project/vllm-gr@3bae7484f2d9f495ad52881703cfa6b5a70b49cb:docs/design/module/platform_backend.md
 ---
 
 # GR platform integration

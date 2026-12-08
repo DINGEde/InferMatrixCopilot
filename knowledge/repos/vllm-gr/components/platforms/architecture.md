@@ -1,20 +1,23 @@
 ---
 title: GR platform integration architecture
 created: '2026-12-01'
-updated: '2026-12-01'
+updated: '2026-12-08'
 type: architecture
 tags: [vllm-gr, execution-platforms, compatibility]
 sources:
-- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:docs/design/module/platform_backend.md
-- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:vllm_gr/platforms/__init__.py
-- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:vllm_gr/platforms/interface.py
+- vllm-project/vllm-gr@3bae7484f2d9f495ad52881703cfa6b5a70b49cb:docs/design/module/platform_backend.md
+- vllm-project/vllm-gr@3bae7484f2d9f495ad52881703cfa6b5a70b49cb:vllm_gr/platforms/__init__.py
+- vllm-project/vllm-gr@3bae7484f2d9f495ad52881703cfa6b5a70b49cb:vllm_gr/platforms/interface.py
+- vllm-project/vllm-gr@3bae7484f2d9f495ad52881703cfa6b5a70b49cb:vllm_gr/platforms/compat.py
+- vllm-project/vllm-gr@3bae7484f2d9f495ad52881703cfa6b5a70b49cb:tests/platforms/test_platform_attention_seam.py
+- vllm-project/vllm-gr@3bae7484f2d9f495ad52881703cfa6b5a70b49cb:docker/npu-ci.hcl
 ---
 
 # GR platform integration architecture
 
 ## Responsibilities and boundary
 
-The native vLLM platform owns hardware discovery. GR selects an independent platform object with GR-specific configuration and device policy. The selected Worker and ModelRunner own each engine's runtime resources. [GR platform design](https://github.com/vllm-project/vllm-gr/blob/82f3d9525097662fafcdb23c0aee67390729b00b/docs/design/module/platform_backend.md)
+The native vLLM platform owns hardware discovery. GR selects an independent platform object with GR-specific configuration and device policy. The selected Worker and ModelRunner own each engine's runtime resources. [GR platform design](https://github.com/vllm-project/vllm-gr/blob/3bae7484f2d9f495ad52881703cfa6b5a70b49cb/docs/design/module/platform_backend.md)
 
 ## Direct review map
 
@@ -24,6 +27,6 @@ The native vLLM platform owns hardware discovery. GR selects an independent plat
 
 ## Data flow and validation
 
-Platform probes select the GR implementation. GR configuration carries the selected Worker and portable Beam limits into EngineCore. Worker readiness reports supply runtime evidence before serving. Select the GR test level and device from the reviewed revision's CI configuration. [GR review skill](https://github.com/vllm-project/vllm-gr/blob/82f3d9525097662fafcdb23c0aee67390729b00b/.agents/skills/vllm-gr-pr-review/SKILL.md)
+Platform probes select the GR implementation. The 0.34 baseline pins CUDA vLLM `0.34.0` and, on Ascend A2, vLLM-Ascend `0.34.0rc1`, CANN `9.3`, PyTorch `2.10.0`, TorchNPU `2.10.0.post7` and Triton-Ascend `3.6.0.post2`. Validate the selected native attention backend via `full_cls_name()` and the GR capability probe. A selected plugin with an incompatible backend reports an error. GR configuration carries the selected Worker and portable Beam limits into EngineCore. Worker readiness reports supply runtime evidence before serving. Select the GR test level and device from the reviewed revision's CI configuration. [GR review skill](https://github.com/vllm-project/vllm-gr/blob/3bae7484f2d9f495ad52881703cfa6b5a70b49cb/.agents/skills/vllm-gr-pr-review/SKILL.md)
 
 See the [owner entry](_index.md) and [ModelRunner execution](../model-runner/_index.md) for the runtime boundary.
