@@ -49,7 +49,7 @@ def valid_hex(value: str, size: int) -> bool:
     return len(value) == size and all(c in hexdigits for c in value)
 
 
-def literal(path: Path, name: str) -> str:
+def literal(path: Path, name: str, *, allow_postrelease: bool = False) -> str:
     values = []
     for node in ast.parse(path.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.Assign) and any(
@@ -69,11 +69,14 @@ def literal(path: Path, name: str) -> str:
     value = values[0].value
     if not isinstance(value, str):
         raise ValueError(f"{path}: {name} must be a version string")
-    release, separator, rc = value.partition("rc")
+    release, separator, suffix = value.partition("rc")
+    if allow_postrelease and not separator:
+        release, separator, suffix = value.partition(".post")
     if release_version(f"v{release}") is None or (
-        separator and not (rc.isascii() and rc.isdecimal())
+        separator and not (suffix.isascii() and suffix.isdecimal())
     ):
-        raise ValueError(f"{path}: {name} must be a release or rc version literal")
+        allowed = "release, rc or post-release" if allow_postrelease else "release or rc"
+        raise ValueError(f"{path}: {name} must be a {allowed} version literal")
     return value
 
 
@@ -85,7 +88,7 @@ def runtime_pins(repo: Path) -> dict[str, str]:
         source = repo / "vllm_gr/_env_check.py"
         prefix = "_"
     guards = {
-        package: literal(source, prefix + name)
+        package: literal(source, prefix + name, allow_postrelease=package == "triton-ascend")
         for package, name in (
             ("vllm", "SUPPORTED_VLLM_VERSION"),
             ("vllm-ascend", "SUPPORTED_VLLM_ASCEND_VERSION"),

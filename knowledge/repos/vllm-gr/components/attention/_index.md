@@ -1,20 +1,20 @@
 ---
 title: Beam attention runtime entry
 created: '2026-09-30'
-updated: '2026-12-01'
+updated: '2026-12-08'
 type: index
 tags:
 - vllm-gr
 - attention-runtime
 sources:
-- vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b:vllm_gr/v1/attention/selector_patch.py
+- vllm-project/vllm-gr@3bae7484f2d9f495ad52881703cfa6b5a70b49cb:vllm_gr/platforms/interface.py
 ---
 
 # Beam attention runtime
 
 ## When to use this entry
 
-The CUSTOM attention selector, CUDA and Ascend execution, and metadata for ordinary, prefix and suffix queries.
+The native attention backend handoff, CUDA and Ascend execution, and metadata for ordinary, prefix and suffix queries.
 
 Source scopes are `vllm_gr/v1/attention/`.
 
@@ -27,3 +27,4 @@ Other source owners are listed in the [component map](../_index.md). Repository 
 | Task | Entry | Purpose |
 |---|---|---|
 | Trace source, data flow and validation | [Architecture](architecture.md) | Source map and focused tests for Direct review |
+| Validate a runtime upgrade | [Rules](rules.md) | Beam numerical validation |

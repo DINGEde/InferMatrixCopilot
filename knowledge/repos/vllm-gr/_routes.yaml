@@ -75,8 +75,8 @@ owners:
   scope_prefixes:
   - vllm_gr/v1/worker/
   - tests/v1/worker/
-  - tests/kernels/test_gpu_beam_stage_lifecycle.py
-  - tests/kernels/test_v2_multibatch_graphs.py
+  - tests/kernels/test_beam_stage_lifecycle_gpu.py
+  - tests/kernels/test_v2_multibatch_graphs_gpu.py
 - owner: packaging
   path: repos/vllm-gr/components/packaging/architecture.md
   signals:
@@ -84,6 +84,8 @@ owners:
   - wheel
   - buildkite
   - ci pipeline
+  - recall baseline
+  - benchmark gate
   - pre commit
   - installation
   scope_prefixes:
@@ -99,3 +101,11 @@ owners:
   - tools/ci/
   - tests/ci/
   - tests/packaging/
+  - docker/
+  - benchmarks/beam_search/compare_recall_baseline.py
+  - benchmarks/beam_search/measure_onerec_recall.py
+  - tests/baseline/
+  - tests/benchmarks/beam_search/
+  - tests/e2e/test_beam_v1_performance.py
+  - tests/e2e/test_beam_v1_recall.py
+  - tests/e2e/test_onerec_video_benchmark.py

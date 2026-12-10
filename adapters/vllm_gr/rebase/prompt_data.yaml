@@ -14,6 +14,8 @@ debug_prompt_template: |
 module_vllm_paths:
   engine_core: vllm/v1/core/sched/ vllm/v1/engine/
   attention: vllm/v1/attention/
+  model_runner: vllm/v1/worker/
+  platforms: vllm/platforms/
 
 module_omni_files:
   engine_core: >-
@@ -24,7 +26,14 @@ module_omni_files:
     tests/contract/test_engine_core_protocol_contracts.py
   attention: >-
     vllm_gr/v1/attention/ tests/contract/test_upstream_patch_contracts.py
-    tests/v1/test_ascend_compat.py
+    tests/v1/attention/test_beam_attention_platform_execution.py
+  model_runner: >-
+    vllm_gr/v1/worker/ tests/v1/worker/
+    tests/contract/test_upstream_api_contract.py
+    tests/platforms/test_ascend_worker.py tests/platforms/test_runner_resources.py
+  platforms: >-
+    vllm_gr/platforms/ tests/platforms/test_platform_plugins.py
+    tests/platforms/test_worker_readiness.py
 
 module_test_map:
   engine_core:
@@ -36,8 +45,13 @@ module_test_map:
   - tests/v1/engine/test_gr_async_scheduler.py::test_native_kv_dispatch_lease_survives_abort_until_receipt
   attention:
   - tests/contract/test_upstream_patch_contracts.py::test_attention_selector_contracts
-  - tests/v1/test_ascend_compat.py::test_selector_routes_custom_marker_and_native_backends
-  - tests/v1/test_ascend_compat.py::test_selector_installation_is_idempotent_and_force_uses_original
-  - tests/v1/test_ascend_compat.py::test_selector_reinstalls_over_replaced_upstream_target
-  - tests/v1/test_ascend_compat.py::test_selector_cache_reset_preserves_installed_callable
-  - tests/v1/test_ascend_compat.py::test_custom_backend_import_failure_is_not_swallowed
+  - tests/v1/attention/test_beam_attention_platform_execution.py
+  model_runner:
+  - tests/contract/test_upstream_api_contract.py::test_vllm_gpu_model_runner_patch_contract
+  - tests/contract/test_upstream_api_contract.py::test_vllm_ascend_model_runner_patch_contract
+  - tests/v1/worker/test_model_runner_stage_binding.py::test_shared_stage_dispatch_requires_binding
+  - tests/platforms/test_ascend_worker.py::test_ascend_subclass_preserves_initialization_order_and_native_class
+  - tests/platforms/test_runner_resources.py::test_platform_selected_vendor_backend_is_ready
+  platforms:
+  - tests/platforms/test_platform_plugins.py::test_incompatible_or_broken_winner_never_falls_back
+  - tests/platforms/test_worker_readiness.py::test_external_attention_report_uses_native_class_name_contract

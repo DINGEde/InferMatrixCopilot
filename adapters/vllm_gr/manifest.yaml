@@ -20,9 +20,9 @@ upstream:
   kind: fork_tracking
   repo_path: ${VLLM_GR_UPSTREAM_REPO}
   remote: origin
-  target_branch: releases/v0.31.0
+  target_branch: releases/v0.34.0
 knowledge:
-  source: vllm-project/vllm-gr@82f3d9525097662fafcdb23c0aee67390729b00b
+  source: vllm-project/vllm-gr@3bae7484f2d9f495ad52881703cfa6b5a70b49cb
   repo_subdir: repos/vllm-gr
   briefing_docs:
   - repos/vllm-gr/_index.md
@@ -47,9 +47,9 @@ modules:
     risk: high
   beam_proc:
     local_paths:
-    - rust/beam-proc/
-    - rust/ce-transport/
-    - rust/examples/
+    - vllm_gr/v1/beam/
+    - tests/v1/beam/
+    - tests/contract/test_beam_batch_contracts.py
     wave: 1
     risk: high
   serving:
@@ -61,15 +61,43 @@ modules:
     local_paths:
     - vllm_gr/v1/attention/
     - tests/contract/test_upstream_patch_contracts.py
-    - tests/v1/test_ascend_compat.py
+    - tests/v1/attention/test_beam_attention_platform_execution.py
     upstream_paths:
     - vllm/v1/attention/
     test_paths:
     - tests/contract/test_upstream_patch_contracts.py
-    - tests/v1/test_ascend_compat.py
-    - tests/kernels/test_gpu_dynamic_beam_model.py
-    - tests/kernels/test_gpu_dynamic_beam_graph_parity.py
-    import_check: import vllm_gr.v1.attention.selector_patch
+    - tests/v1/attention/test_beam_attention_platform_execution.py
+    - tests/kernels/test_dynamic_beam_model_gpu.py
+    - tests/kernels/test_dynamic_beam_graph_parity_gpu.py
+    import_check: import vllm_gr.v1.attention.backends.beam_attn
+    wave: 1
+    risk: high
+  model_runner:
+    local_paths:
+    - vllm_gr/v1/worker/
+    - tests/v1/worker/
+    - tests/contract/test_upstream_api_contract.py
+    - tests/platforms/test_ascend_worker.py
+    - tests/platforms/test_runner_resources.py
+    upstream_paths:
+    - vllm/v1/worker/
+    test_paths:
+    - tests/v1/worker/test_model_runner_stage_binding.py
+    - tests/contract/test_upstream_api_contract.py
+    - tests/platforms/test_ascend_worker.py
+    - tests/platforms/test_runner_resources.py
+    wave: 1
+    risk: high
+  platforms:
+    local_paths:
+    - vllm_gr/platforms/
+    - tests/platforms/test_platform_plugins.py
+    - tests/platforms/test_worker_readiness.py
+    upstream_paths:
+    - vllm/platforms/
+    test_paths:
+    - tests/platforms/test_platform_plugins.py
+    - tests/platforms/test_worker_readiness.py
     wave: 1
     risk: high
   packaging:
@@ -78,7 +106,8 @@ modules:
     - pyproject.toml
     - MANIFEST.in
     - requirements/
-    - rust/Cargo.
+    - docker/
+    - .buildkite/
     - .github/workflows/
     - .pre-commit-config.yaml
     - tools/pre_commit/
@@ -131,10 +160,10 @@ review_routes:
 - prefix: tests/v1/worker/
   owner: model-runner
   doc: repos/vllm-gr/components/model-runner/architecture.md
-- prefix: tests/kernels/test_gpu_beam_stage_lifecycle.py
+- prefix: tests/kernels/test_beam_stage_lifecycle_gpu.py
   owner: model-runner
   doc: repos/vllm-gr/components/model-runner/architecture.md
-- prefix: tests/kernels/test_v2_multibatch_graphs.py
+- prefix: tests/kernels/test_v2_multibatch_graphs_gpu.py
   owner: model-runner
   doc: repos/vllm-gr/components/model-runner/architecture.md
 - prefix: setup.py
@@ -173,9 +202,34 @@ review_routes:
 - prefix: tests/packaging/
   owner: packaging
   doc: repos/vllm-gr/components/packaging/architecture.md
+- prefix: docker/
+  owner: packaging
+  doc: repos/vllm-gr/components/packaging/architecture.md
+- prefix: benchmarks/beam_search/compare_recall_baseline.py
+  owner: packaging
+  doc: repos/vllm-gr/components/packaging/architecture.md
+- prefix: benchmarks/beam_search/measure_onerec_recall.py
+  owner: packaging
+  doc: repos/vllm-gr/components/packaging/architecture.md
+- prefix: tests/baseline/
+  owner: packaging
+  doc: repos/vllm-gr/components/packaging/architecture.md
+- prefix: tests/benchmarks/beam_search/
+  owner: packaging
+  doc: repos/vllm-gr/components/packaging/architecture.md
+- prefix: tests/e2e/test_beam_v1_performance.py
+  owner: packaging
+  doc: repos/vllm-gr/components/packaging/architecture.md
+- prefix: tests/e2e/test_beam_v1_recall.py
+  owner: packaging
+  doc: repos/vllm-gr/components/packaging/architecture.md
+- prefix: tests/e2e/test_onerec_video_benchmark.py
+  owner: packaging
+  doc: repos/vllm-gr/components/packaging/architecture.md
 validation:
   test_manifest_sources:
   - .github/workflows/
+  - .buildkite/
   precommit: true
 rebase:
   lock_name: vllm-gr-rebase
@@ -194,7 +248,12 @@ rebase:
         version: "0.31.0"
         url: https://wheels.vllm.ai/db9527a46873454610df6dbedf79a36d6bf1a7f6/vllm-0.31.0-cp38-abi3-manylinux_2_28_x86_64.whl
         sha256: 39132b433967f0962d03d8a5f633b9bee6b32708f566c7d5637b79f8d0ef3433
+      62d4bc3c7e33b1b6c906e233e6af2d3506c482ca:
+        version: "0.34.0"
+        url: https://wheels.vllm.ai/62d4bc3c7e33b1b6c906e233e6af2d3506c482ca/vllm-0.34.0-cp38-abi3-manylinux_2_28_x86_64.whl
+        sha256: 79ca4b3cd74aec08c4bf476bdf0cb15735b605ae5368526a2faae1e30f044ca2
     pin:
+      # Full rebase uses a prepared GR checkout with its reviewed runtime lock.
       dockerfile: .github/vllm-upstream.json
       # The prepared GR lock already records the candidate wheel URL and hash.
       # Match the vLLM commit member without rewriting the wheel URL.
@@ -211,7 +270,7 @@ rebase:
     module_timeout_sec: 180
   test_manifest:
     yaml_dir: .buildkite
-    pipelines: {test-ready.yml: ready}
+    pipelines: {test-cuda-ready.yml: ready}
     # GR's Ready file also declares GPU steps without agents.queue. Select
     # the repo-wide CPU step before applying the default CPU queue.
     skip_patterns: ['^(?!Unit tests$).*']

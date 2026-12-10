@@ -13,7 +13,7 @@ from infermatrix_copilot.sdk.v1 import (
 )
 
 
-HEAD = "82f3d9525097662fafcdb23c0aee67390729b00b"
+HEAD = "3bae7484f2d9f495ad52881703cfa6b5a70b49cb"
 
 
 def request(alias, paths, title="Update implementation", body=""):
@@ -37,7 +37,7 @@ def request(alias, paths, title="Update implementation", body=""):
     ("tests/contract/test_beam_batch_contracts.py", "beam-proc"),
     ("vllm_gr/entrypoints/grpc/serving.py", "serving"),
     ("tests/entrypoints/grpc/test_grpc_entry.py", "serving"),
-    ("vllm_gr/v1/attention/selector_patch.py", "attention"),
+    ("vllm_gr/v1/attention/backends/ascend_v2.py", "attention"),
     ("tests/v1/attention/test_beam_attention_metadata.py", "attention"),
     ("vllm_gr/platforms/cuda/platform.py", "platforms"),
     ("vllm_gr/platforms/ascend/platform.py", "platforms"),
@@ -45,11 +45,14 @@ def request(alias, paths, title="Update implementation", body=""):
     ("vllm_gr/v1/worker/cuda/v1/model_runner.py", "model-runner"),
     ("vllm_gr/v1/worker/cuda/v2/model_runner.py", "model-runner"),
     ("vllm_gr/v1/worker/npu/worker.py", "model-runner"),
+    ("vllm_gr/v1/worker/npu/v2/acl_graph.py", "model-runner"),
     ("tests/v1/worker/test_model_runner_stage_binding.py", "model-runner"),
-    ("tests/kernels/test_v2_multibatch_graphs.py", "model-runner"),
+    ("tests/kernels/test_v2_multibatch_graphs_gpu.py", "model-runner"),
     ("setup.py", "packaging"),
     ("tools/packaging/git_version.py", "packaging"),
     (".buildkite/test-cuda-ready.yml", "packaging"),
+    ("benchmarks/beam_search/compare_recall_baseline.py", "packaging"),
+    ("tests/baseline/beam_v1_recall.json", "packaging"),
 ])
 def test_gr_sdk_accepts_repository_and_routes_the_changed_owner(alias, path, owner):
     client = DirectClient()
@@ -96,11 +99,11 @@ def test_gr_review_keeps_exact_routes_and_head_validation():
     (
         "vllm-project/vllm-gr",
         "vllm_gr/v1/worker/cuda/v2/gpu_model_runner_v2_patch.py",
-        "tests/v1/worker/test_gpu_model_runner_v2_patch.py",
+        "tests/v1/worker/test_model_runner_v2_patch_gpu.py",
     ),
     (
         "JiusiServe/vllm-gr",
-        "vllm_gr/v1/attention/selector_patch.py",
+        "vllm_gr/v1/attention/backends/ascend_v2.py",
         "tests/v1/attention/test_beam_attention_metadata.py",
     ),
 ])

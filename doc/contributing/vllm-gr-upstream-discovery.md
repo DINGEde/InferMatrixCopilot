@@ -9,18 +9,26 @@
 基线锁属于 **GR**，不是 Copilot 的依赖版本锁。先准备所需 GR checkout；默认从
 该 checkout 的 `.github/vllm-upstream.json` 读取基线。官方 GR 尚未提交该锁时，
 可用 `--baseline-lock` 显式传入对应 GR 基线的 JSON；没有锁则退出 1，不猜测版本，
-也不能将待验收的 0.31 候选当作已经通过的旧基线。
+也不能将待验收的候选当作已经通过的旧基线。
+
+[PR #1044 合入提交](https://github.com/vllm-project/vllm-gr/commit/3bae7484f2d9f495ad52881703cfa6b5a70b49cb)
+声明 CUDA vLLM `v0.34.0` 与 vLLM-Ascend `v0.34.0rc1`。这个提交没有随仓提交
+`.github/vllm-upstream.json`。在该版本上试跑发现时，传入经过核对的外部 GR 锁，
+其中 `vllm.commit` 使用上游 vLLM tag 的 `62d4bc3c7e33b1b6c906e233e6af2d3506c482ca`，
+CUDA wheel 选择 `cu130` / `x86_64`。默认行为是发现比基线更新的正式版本，也可以用
+`--target-tag` 指定已确认发布的新版本。
 
 ```bash
 python tools/discover_vllm_gr_upstream.py \
   --gr-repo /path/to/vllm-gr \
-  --target-tag v0.31.0 \
+  --baseline-lock /path/to/gr-034-baseline.json \
   --output /path/to/run/candidate.json
 
-# 外部 GR 锁可加 --baseline-lock /path/to/gr-baseline.json。
+# 如果 GR checkout 已包含受版本控制的锁，可省略 --baseline-lock。
 # 新进程显式承接前次结果；不传此参数时复用已有的 --output 文件。
 python tools/discover_vllm_gr_upstream.py \
   --gr-repo /path/to/vllm-gr \
+  --baseline-lock /path/to/gr-034-baseline.json \
   --previous-candidate /path/to/run/candidate.json \
   --output /path/to/run/candidate-next.json
 ```

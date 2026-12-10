@@ -121,7 +121,7 @@ def test_auto_selection_reports_no_eligible_release(catalog: dict[str, Any]) -> 
     assert alignment.discover(BASELINE, "e" * 40, None, {})["status"] == "no_candidate"
 
 
-@pytest.mark.parametrize("tag", ["v0.31.0rc5", "v0.30.0", "v0.29.0"])
+@pytest.mark.parametrize("tag", ["v0.31.0rc5", "v0.31.0.post2", "v0.30.0", "v0.29.0"])
 def test_rejects_non_stable_or_non_upgrade_target(tag: str) -> None:
     with pytest.raises(ValueError, match="a stable tag newer than the baseline"):
         alignment.select_release((0, 30, 0), tag)
@@ -347,6 +347,39 @@ def test_bad_gr_declarations_fail_before_network_and_preserve_output(
     output.write_bytes(b'{"old":"report"}\n')
     assert alignment.main(cli_args(gr_checkout, output)) == 1
     assert output.read_bytes() == b'{"old":"report"}\n'
+
+
+def test_gr_034_baseline_accepts_triton_ascend_postrelease(gr_checkout: Path) -> None:
+    for filename in (
+        "setup.py",
+        "pyproject.toml",
+        "requirements/cuda.txt",
+        "vllm_gr/platforms/compat.py",
+        "vllm_gr/version.py",
+    ):
+        path = gr_checkout / filename
+        path.write_text(
+            path.read_text(encoding="utf-8")
+            .replace("0.30.0rc2", "0.34.0rc1")
+            .replace("0.30.0", "0.34.0")
+            .replace("3.2.0", "3.6.0.post2"),
+            encoding="utf-8",
+        )
+    lock_path = gr_checkout / ".github/vllm-upstream.json"
+    lock_path.write_text(
+        json.dumps(
+            {
+                **BASELINE,
+                "vllm": {"tag": "v0.34.0", "commit": "62d4bc3c7e33b1b6c906e233e6af2d3506c482ca"},
+                "ascend": {"tag": "v0.34.0rc1"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    baseline, _ = alignment.read_baseline(gr_checkout, lock_path)
+    assert baseline["vllm"]["tag"] == "v0.34.0"
+    assert alignment.runtime_pins(gr_checkout)["triton-ascend"] == "3.6.0.post2"
 
 
 def test_legacy_env_check_layout_is_supported(gr_checkout: Path) -> None:

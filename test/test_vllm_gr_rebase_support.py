@@ -45,6 +45,7 @@ def test_gr_rebase_preserves_legacy_and_canonical_repository_names(adapter):
     assert adapter.matches_name("vllm-project/vllm-gr")
     assert adapter.matches_name("JiusiServe/vllm-gr")
     assert {"modules", "upstream.fork_tracking", "ci.provider"} <= adapter.capabilities
+    assert adapter.manifest["upstream"]["target_branch"] == "releases/v0.34.0"
     assert adapter.manifest["ci"]["provider"] == "github_actions"
     assert adapter.manifest["push"]["allowed"] is False
 
@@ -59,9 +60,19 @@ def test_gr_rebase_routes_scheduler_and_attention(adapter, tmp_path):
             "vllm_gr/v1/core/sched/beam_async_scheduler.py",
             "tests/v1/engine/test_async_scheduling_scheduler.py",
         ),
+        "model_runner": (
+            "vllm/v1/worker/gpu_worker.py",
+            "vllm_gr/v1/worker/npu/v2/runner.py",
+            "tests/platforms/test_ascend_worker.py",
+        ),
+        "platforms": (
+            "vllm/platforms/interface.py",
+            "vllm_gr/platforms/ascend/platform.py",
+            "tests/platforms/test_platform_plugins.py",
+        ),
         "attention": (
             "vllm/v1/attention/selector.py",
-            "vllm_gr/v1/attention/selector_patch.py",
+            "vllm_gr/v1/attention/backends/ascend_v2.py",
             "tests/contract/test_upstream_patch_contracts.py",
         ),
     }
@@ -82,17 +93,17 @@ def test_gr_rebase_routes_scheduler_and_attention(adapter, tmp_path):
             for name, spec in adapter.modules.items()
         },
     )
-    assert assignment.total_commits == 2
+    assert assignment.total_commits == 4
     assert {
         module: [line.split(" ", 1)[1] for line in commits]
         for module, commits in assignment.commits_by_module.items()
         if commits
-    } == {"engine_core": ["engine_core"], "attention": ["attention"]}
+    } == {name: [name] for name in subjects}
 
 
 def test_gr_ready_manifest_routes_only_repo_wide_l1_cpu_job(adapter, tmp_path):
     git(tmp_path, "init", "-q", "-b", "main")
-    pipeline = tmp_path / ".buildkite/test-ready.yml"
+    pipeline = tmp_path / ".buildkite/test-cuda-ready.yml"
     pipeline.parent.mkdir()
     cpu_command = (
         "pytest -n 4 -m '(l1) and (cpu_test and not gpu_test and not npu_test)' tests"
@@ -103,6 +114,7 @@ def test_gr_ready_manifest_routes_only_repo_wide_l1_cpu_job(adapter, tmp_path):
                 "steps": [
                     {
                         "label": "Unit tests",
+                        "key": "unit-tests",
                         "command": cpu_command,
                         "mirror_hardwares": "l4_1",
                     },
@@ -142,19 +154,19 @@ def test_gr_prepared_pin_preserves_the_candidate_wheel_identity(adapter, tmp_pat
         artifact["version"]: (sha, artifact)
         for sha, artifact in wheel["artifacts_by_commit"].items()
     }
-    assert set(by_version) == {"0.30.0", "0.31.0"}
+    assert set(by_version) == {"0.30.0", "0.31.0", "0.34.0"}
     for version, (sha, artifact) in by_version.items():
         assert f"/{sha}/vllm-{version}-" in artifact["url"]
         assert len(artifact["sha256"]) == 64
     assert by_version["0.30.0"][1]["sha256"] != by_version["0.31.0"][1]["sha256"]
 
-    sha, artifact = by_version["0.31.0"]
+    sha, artifact = by_version["0.34.0"]
     pin = PinSpec.from_manifest(wheel["pin"])
     lock = tmp_path / pin.dockerfile
     lock.parent.mkdir()
     original = json.dumps(
         {
-            "vllm": {"tag": "v0.31.0", "commit": sha},
+            "vllm": {"tag": "v0.34.0", "commit": sha},
             "cuda": {"wheel_url": artifact["url"], "wheel_sha256": artifact["sha256"]},
         },
         indent=2,
@@ -164,7 +176,7 @@ def test_gr_prepared_pin_preserves_the_candidate_wheel_identity(adapter, tmp_pat
     assert lock.read_text(encoding="utf-8") == original
 
 
-@pytest.mark.parametrize("module", ["engine_core", "attention"])
+@pytest.mark.parametrize("module", ["engine_core", "attention", "model_runner", "platforms"])
 def test_gr_full_module_prompt_uses_scoped_test_paths_and_plan_gate(adapter, module):
     rebase_dir = ADAPTERS / "vllm_gr/rebase"
     data = ModulePromptData.load(rebase_dir)
@@ -178,7 +190,7 @@ def test_gr_full_module_prompt_uses_scoped_test_paths_and_plan_gate(adapter, mod
         omni_path="/candidate",
         script_dir=str(rebase_dir),
         live=True,
-        target_branch="releases/v0.31.0",
+        target_branch=adapter.manifest["upstream"]["target_branch"],
         upstream_commit="a" * 40,
         last_rebase_vllm_commit="b" * 40,
         baseline_ref="upstream/main",
@@ -186,7 +198,7 @@ def test_gr_full_module_prompt_uses_scoped_test_paths_and_plan_gate(adapter, mod
     )
     for node in data.module_test_map[module]:
         assert node in rendered
-        assert node.split("::")[0] in adapter.modules[module]["local_paths"]
+        assert adapter.module_for_path(node.split("::")[0]) == module
     assert "request_plan_review" in rendered
     assert "a" * 40 in rendered
     assert "b" * 40 in rendered
