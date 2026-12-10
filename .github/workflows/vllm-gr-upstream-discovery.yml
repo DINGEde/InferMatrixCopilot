@@ -5,6 +5,9 @@ on:
     paths:
       - .github/workflows/vllm-gr-upstream-discovery.yml
       - adapters/vllm_gr/upstream_discovery.py
+      - adapters/vllm_gr/benchmark_preflight.py
+      - tools/benchmark_vllm_gr_upgrade.py
+      - test/test_vllm_gr_benchmark_preflight.py
       - tools/discover_vllm_gr_upstream.py
       - test/test_vllm_gr_upstream_discovery.py
       - doc/contributing/vllm-gr-upstream-discovery.md
@@ -12,10 +15,27 @@ on:
     paths:
       - .github/workflows/vllm-gr-upstream-discovery.yml
       - adapters/vllm_gr/upstream_discovery.py
+      - adapters/vllm_gr/benchmark_preflight.py
+      - tools/benchmark_vllm_gr_upgrade.py
+      - test/test_vllm_gr_benchmark_preflight.py
       - tools/discover_vllm_gr_upstream.py
       - test/test_vllm_gr_upstream_discovery.py
   workflow_dispatch:
     inputs:
+      operation:
+        description: Discover releases and freeze benchmarks, freeze only, or compare a candidate
+        type: choice
+        options: [discover, freeze, compare]
+        default: discover
+      candidate_sha:
+        description: Full Git SHA of the GR candidate for comparison
+        type: string
+      baseline_run_id:
+        description: Copilot Actions run ID containing the frozen GR benchmark baseline
+        type: number
+      benchmark_build:
+        description: Optional vllm-gr Buildkite build number to inspect first
+        type: string
       gr_repository:
         description: GR repository owning the baseline lock and declarations
         type: string
@@ -53,11 +73,69 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -e '.[dev]'
       - name: Test discovery offline before merge
-        run: python -m pytest test/test_vllm_gr_upstream_discovery.py
+        run: python -m pytest test/test_vllm_gr_upstream_discovery.py test/test_vllm_gr_benchmark_preflight.py
 
-  discover:
+  benchmark-preflight:
     if: github.event_name == 'workflow_dispatch'
     needs: fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      gr_base_sha: ${{ steps.preflight.outputs.gr_base_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        if: inputs.operation == 'compare'
+        with:
+          name: vllm-gr-benchmark-baseline
+          path: ${{ runner.temp }}/frozen-gr-benchmark
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.baseline_run_id }}
+      - name: Freeze main or compare a candidate
+        id: preflight
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          BENCHMARK_BUILD: ${{ inputs.benchmark_build }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -n "$BENCHMARK_BUILD" ]]; then
+            args+=(--build "$BENCHMARK_BUILD")
+          fi
+          if [[ "$OPERATION" == compare ]]; then
+            args+=(--baseline "$RUNNER_TEMP/frozen-gr-benchmark/benchmark-baseline.json"
+                   --candidate "$CANDIDATE_SHA")
+            report="$RUNNER_TEMP/benchmark-comparison.json"
+          else
+            report="$RUNNER_TEMP/benchmark-baseline.json"
+          fi
+          result=0
+          python tools/benchmark_vllm_gr_upgrade.py "${args[@]}" --output "$report" | tee -a "$GITHUB_STEP_SUMMARY" || result=$?
+          if [[ -f "$report" && "$OPERATION" != compare ]]; then
+            python -c 'import json, sys; print("gr_base_sha=" + json.load(open(sys.argv[1]))["revision"]["commit"])' "$report" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$result"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ inputs.operation == 'compare' && 'vllm-gr-benchmark-comparison' || 'vllm-gr-benchmark-baseline' }}
+          path: ${{ runner.temp }}/benchmark-*.json
+          if-no-files-found: error
+
+  discover:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'discover'
+    needs: benchmark-preflight
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -68,7 +146,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.gr_repository || 'vllm-project/vllm-gr' }}
-          ref: ${{ inputs.gr_ref || 'main' }}
+          ref: ${{ (inputs.gr_repository == 'vllm-project/vllm-gr' && inputs.gr_ref == 'main' && needs.benchmark-preflight.outputs.gr_base_sha) || inputs.gr_ref || 'main' }}
           path: .discovery/vllm-gr
           persist-credentials: false
       - uses: actions/setup-python@v5
