@@ -1,7 +1,7 @@
 # vLLM-GR 上游版本发现
 
 此命令只读查询上游 vLLM 的正式 release、tag 和 CUDA wheel 元数据，生成
-`candidate.json`。实现位于 `adapters/vllm_gr/upstream_discovery.py`，不调用 LLM，
+`candidate.json`。版本发现的实现位于 `adapters/vllm_gr/upstream_discovery.py`，不调用 LLM，
 不推送分支、创建 PR、改标签或启动设备测试，也不自动生成 Copilot 升级任务。
 
 ## 输入与运行
@@ -68,5 +68,45 @@ python -m pytest test/test_vllm_gr_upstream_discovery.py
 ```
 
 前次 artifact 自动下载、PR 状态衔接、自动任务生成和自动发布属于后续独立
-交付，当前工作流不持久化或承接上次发现结果。手动运行需要这种保护时，先保存
+交付，当前工作流不持久化或承接上次版本发现的候选结果。手动运行需要这种保护时，先保存
 artifact，再在本地显式传 `--previous-candidate`。
+
+## 冻结性能和精度基线
+
+在 Copilot 的 **Discover vLLM-GR upstream releases** 工作流中选择 `freeze`。
+默认 `discover` 也先执行这一阶段。预检从官方 GR `main` 解析出完整 commit
+和 Git tree，读取该 commit 的 `tests/baseline/`，再查对应 Buildkite 作业。
+遇到合入前的 PR 作业时，按产物记录的实际测试 commit 核对 Git tree。
+`freeze` 可独立运行，适合 GR 基线版本锁尚未提交时。把工作流的
+`vllm-gr-benchmark-baseline` artifact 和 run ID 保留到本轮升级结束。
+
+候选完成设备测试后，选 `compare`，提供 `baseline_run_id` 和完整 `candidate_sha`。
+工作流下载既有快照并检索候选 CI 结果。需要用另外一次 Buildkite 测量时，
+可指定 `benchmark_build`，产物仍须匹配所选源码树。本地也可以运行：
+
+```bash
+python tools/benchmark_vllm_gr_upgrade.py --output /path/to/benchmark-baseline.json
+python tools/benchmark_vllm_gr_upgrade.py \
+  --baseline /path/to/benchmark-baseline.json \
+  --candidate <full-gr-candidate-sha> \
+  --output /path/to/benchmark-comparison.json
+```
+
+快照保留已提交门槛、实测指标、运行时版本、工作负载指纹、Buildkite 作业和
+工件哈希。冻结后同一输出文件不能覆盖。对照用同型号设备和同一工作负载，
+包括权重、tokenizer、样本及有效图配置。索引按源码树和设备查找，
+benchmark 缺失、样本变动或身份无法核对时显示 `pending`。
+
+每项指标独立输出相对冻结实测的差值和现行门槛结果。L4 Beam 延迟沿用 3%
+容差，也对升级前实测执行相对比较。Recall 按设备选择每任务下限，跌破下限正待
+复测时标记 `pending`，前三次均低于下限才判回归。仍过线的精度下降标记
+`review`。Video-100 保留精度阻断和时延告警各自的政策。`regression` 的退出码为
+2，工作流仍上传报告。`pending` 和 `review` 都会保留原因或逐项差值。
+
+当前直接识别 Beam 的 `result_*.json` 和 Decode Recall 的
+`b4_baseline_candidate.json` 及 `b4_repeat_summary.json`。Video-100 还需要 GR
+作业随 Offline、HTTP 和 `serving.json` 上传 `video-100-identity.json`。
+该工件包含 `commit`、实测 `accelerator`、`model_revision` 与 `workload_sha256`。
+由 GR 测试端从已解析的权重和 tokenizer、按序样本与真值、约束和实际执行配置
+生成工作负载 SHA256。缺少此工件的历史 Video-100 作业会标记 `pending`。
+预检读取 CI 工件，设备实测和正式校准仍由 GR 的 benchmark 作业执行。
