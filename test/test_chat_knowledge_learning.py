@@ -51,7 +51,7 @@ def source(tmp_path):
     (root / "knowledge/repos/x").mkdir(parents=True)
     (root / "knowledge/tools").mkdir()
     (root / "knowledge/AGENTS.md").write_text("Governed knowledge\n")
-    (root / PAGE).write_text(PAGE_TEXT)
+    (root / PAGE).write_text(PAGE_TEXT, encoding="utf-8")
     for name in ("check_knowledge_tree.py", "check_wiki_lint.py"):
         (root / "knowledge/tools" / name).write_text("raise SystemExit(0)\n")
     git(root, "init", "-q", "-b", "main")
@@ -81,6 +81,38 @@ def proposal(packet, rule="X-2"):
 def prepared(source, tmp_path):
     service = TaskLearningService(tmp_path / "state", source)
     return service, service.prepare("private-chat-123", "x", "a" * 40, lessons())
+
+
+def test_native_git_paths_crlf_and_large_catalog(source, tmp_path):
+    root = source.rename(tmp_path / "知识 workspace")
+    git(root, "config", "core.autocrlf", "false")
+    original = PAGE_TEXT.replace("\n", "\r\n").encode()
+    (root / PAGE).write_bytes(original)
+    # Outside the scoped prompt but inside the global rule-ID check.
+    for i in range(201):
+        page = root / f"knowledge/repos/other/topic-{i}/rules.md"
+        page.parent.mkdir(parents=True)
+        page.write_bytes(original.replace(b"X-1", f"OTHER-{i}".encode()))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "CRLF and other owners")
+    service = TaskLearningService(tmp_path / "学习 state", root)
+    packet = service.prepare("windows", "x", "a" * 40, lessons())
+    args = ("windows", packet["packet_digest"], proposal(packet))
+    result = service.submit(*args)
+    assert result["status"] == "local" and result["applied"] == 1
+    saved = (Path(result["workspace"]) / PAGE).read_bytes()
+    assert saved.count(b"## X-2") == 1 and b"\n" not in saved.replace(b"\r\n", b"")
+    assert service.submit(*args)["head_sha"] == result["head_sha"]
+    assert (root / PAGE).read_bytes() == original
+    duplicate = service.prepare("duplicate", "x", "a" * 40, lessons())
+    assert service.submit("duplicate", duplicate["packet_digest"],
+                          proposal(duplicate, "OTHER-200"))["status"] == "rejected"
+
+
+def test_learning_rejects_nested_workspace(source, tmp_path):
+    service = TaskLearningService(tmp_path / "state", source / "knowledge")
+    with pytest.raises(TaskLearningError, match="root of a governed Git checkout"):
+        service.prepare("nested", "x", "a" * 40, lessons())
 
 
 def test_positive_negative_host_prompt_and_private_isolated_apply(source, tmp_path):

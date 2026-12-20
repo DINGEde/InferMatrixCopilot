@@ -25,7 +25,7 @@ _FRONTMATTER: Final = re.compile(
     r"\A---(?P<open>\r?\n)(?P<body>.*?)(?P<close>\r?\n)---(?P<after>\r?\n|\Z)",
     re.DOTALL,
 )
-_UPDATED: Final = re.compile(r"^updated:[^\r\n]*$", re.MULTILINE)
+_UPDATED: Final = re.compile(r"^updated:[^\r\n]*(?=\r?$)", re.MULTILINE)
 _VALIDATOR_IDS: Final = (
     "knowledge/tools/check_knowledge_tree.py",
     "knowledge/tools/check_wiki_lint.py",
@@ -53,6 +53,11 @@ _MAX_CHANGED_PATHS = 50
 _MAX_SOURCE_CHARS = 60
 
 try:
+    import msvcrt
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
+
+try:
     import fcntl
 except ImportError:  # pragma: no cover - exercised on platforms without flock
     fcntl = None  # type: ignore[assignment]
@@ -70,7 +75,7 @@ class KnowledgeValidatorError(KnowledgeCurationError):
 
 def _apply_supported() -> bool:
     """Whether this platform can provide the apply transaction's lock."""
-    return fcntl is not None
+    return fcntl is not None or msvcrt is not None
 
 
 def _sha256(data: bytes) -> str:

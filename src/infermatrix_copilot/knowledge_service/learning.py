@@ -106,7 +106,7 @@ class TaskLearningService:
     @staticmethod
     def _git(root, *args):
         try:
-            done = subprocess.run(["git", "-C", str(root), *args], text=True, capture_output=True,
+            done = subprocess.run(["git", "-C", str(root), *args], encoding="utf-8", capture_output=True,
                                   timeout=120, check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise TaskLearningError(f"learning workspace Git unavailable ({type(exc).__name__})") from exc
@@ -114,9 +114,14 @@ class TaskLearningService:
             raise TaskLearningError(f"learning workspace Git {args[0]} failed")
         return done.stdout.strip()
 
+    def _git_path(self, root, flag):
+        # Git for Windows prints forward slashes. Compare native path objects
+        # without following symlinks or changing the spelling of Git payloads.
+        return Path(self._git(root, "rev-parse", "--path-format=absolute", flag))
+
     def _source(self):
         root = self.workspace_root
-        if self._git(root, "rev-parse", "--show-toplevel") != str(root):
+        if self._git_path(root, "--show-toplevel") != root:
             raise TaskLearningError("learning workspace must be the root of a governed Git checkout")
         if not (root / "knowledge/AGENTS.md").is_file():
             raise TaskLearningError("learning workspace has no governed knowledge tree")
@@ -326,10 +331,10 @@ class TaskLearningService:
 
     def _verify_preparing_checkout(self, packet, checkout):
         source, base = Path(packet["source_workspace"]), packet["base_sha"]
-        expected_common = self._git(source, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        expected_common = self._git_path(source, "--git-common-dir")
         if (checkout.is_symlink()
-                or self._git(checkout, "rev-parse", "--show-toplevel") != str(checkout)
-                or self._git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir") != expected_common
+                or self._git_path(checkout, "--show-toplevel") != checkout
+                or self._git_path(checkout, "--git-common-dir") != expected_common
                 or self._git(checkout, "rev-parse", "HEAD") != base
                 or self._git(checkout, "rev-parse", "--abbrev-ref", "HEAD") != "HEAD"
                 or not self._clean(checkout)):
@@ -396,7 +401,7 @@ class TaskLearningService:
     def _submit(self, packet, proposals, proposal_digest, previous):
         self._require_agreement("learning_submit")
         checkout = self._checkout(packet["task_key"])
-        if not checkout.is_dir() or self._git(checkout, "rev-parse", "--show-toplevel") != str(checkout):
+        if not checkout.is_dir() or self._git_path(checkout, "--show-toplevel") != checkout:
             raise TaskLearningError("provider-owned learning worktree is unavailable")
         receipt_path = checkout.parent / "applied.json"
         receipt = json.loads(receipt_path.read_text()) if receipt_path.exists() else None
@@ -471,13 +476,16 @@ class TaskLearningService:
         for page, digest in packet["page_hashes"].items():
             if hashlib.sha256((checkout / page).read_bytes()).hexdigest() != digest:
                 return {"status": "stale", "reason": "owner page changed after packet preparation"}
-        curator = KnowledgeCurator(checkout)
+        # Duplicate IDs are checked globally, beyond the repository prompt's
+        # page budget. Keep the curator's hard ceiling for this wider scan.
+        curator = KnowledgeCurator(checkout, max_catalog_pages=2000)
         validation = curator.validate_proposals(proposals, self._batch(packet))
         if validation.rejected:
             return {"status": "rejected", "rejected": [r.to_dict() for r in validation.rejected], "applied": 0}
         updated_on = intent["updated_on"] if intent else datetime.now(UTC).date().isoformat()
         documents = sorted({p.page_document_id for p in validation.accepted})
-        originals = {page: (checkout / page).read_text(encoding="utf-8") for page in documents}
+        # The intent and the writer must hash identical bytes, including CRLF.
+        originals = {page: (checkout / page).read_bytes().decode("utf-8") for page in documents}
         expected = {page: curator._updated_page(originals[page], [
             p.section_markdown for p in validation.accepted if p.page_document_id == page], updated_on) for page in documents}
         object_format = self._git(checkout, "rev-parse", "--show-object-format")
