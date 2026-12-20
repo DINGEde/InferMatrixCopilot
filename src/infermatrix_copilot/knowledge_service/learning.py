@@ -106,7 +106,9 @@ class TaskLearningService:
     @staticmethod
     def _git(root, *args):
         try:
-            done = subprocess.run(["git", "-C", str(root), *args], encoding="utf-8", capture_output=True,
+            # Git must never inherit the MCP server's live JSON-RPC input pipe.
+            done = subprocess.run(["git", "-C", str(root), *args], stdin=subprocess.DEVNULL,
+                                  encoding="utf-8", capture_output=True,
                                   timeout=120, check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise TaskLearningError(f"learning workspace Git unavailable ({type(exc).__name__})") from exc
@@ -404,7 +406,7 @@ class TaskLearningService:
         if not checkout.is_dir() or self._git_path(checkout, "--show-toplevel") != checkout:
             raise TaskLearningError("provider-owned learning worktree is unavailable")
         receipt_path = checkout.parent / "applied.json"
-        receipt = json.loads(receipt_path.read_text()) if receipt_path.exists() else None
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8")) if receipt_path.exists() else None
         if receipt:
             if receipt.get("packet_digest") != packet["packet_digest"] or receipt.get("proposals_digest") != proposal_digest:
                 raise TaskLearningError("applied learning receipt does not match the task")
@@ -434,7 +436,7 @@ class TaskLearningService:
         intent_path = checkout.parent / "application-intent.json"
         binding = {"packet_digest": packet["packet_digest"], "proposals_digest": proposal_digest,
                    "base_sha": packet["base_sha"]}
-        intent = json.loads(intent_path.read_text()) if intent_path.exists() else None
+        intent = json.loads(intent_path.read_text(encoding="utf-8")) if intent_path.exists() else None
         message = ("knowledge: retain host-distilled maintenance rules\n\n"
                    f"Chat-Learning-Packet: {packet['packet_digest']}\n"
                    f"Chat-Learning-Proposals: {proposal_digest}")

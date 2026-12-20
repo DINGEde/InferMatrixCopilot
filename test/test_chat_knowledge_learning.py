@@ -85,6 +85,8 @@ def prepared(source, tmp_path):
 
 def test_native_git_paths_crlf_and_large_catalog(source, tmp_path):
     root = source.rename(tmp_path / "知识 workspace")
+    (root / "knowledge/tools/check_knowledge_tree.py").write_text(
+        "import sys\nassert sys.stdin.read(1) == ''\nprint('校验通过')\n", encoding="utf-8")
     git(root, "config", "core.autocrlf", "false")
     original = PAGE_TEXT.replace("\n", "\r\n").encode()
     (root / PAGE).write_bytes(original)
@@ -100,6 +102,7 @@ def test_native_git_paths_crlf_and_large_catalog(source, tmp_path):
     args = ("windows", packet["packet_digest"], proposal(packet))
     result = service.submit(*args)
     assert result["status"] == "local" and result["applied"] == 1
+    assert "校验通过" in result["validation"]["validators"][0]["output"]
     saved = (Path(result["workspace"]) / PAGE).read_bytes()
     assert saved.count(b"## X-2") == 1 and b"\n" not in saved.replace(b"\r\n", b"")
     assert service.submit(*args)["head_sha"] == result["head_sha"]

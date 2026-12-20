@@ -71,7 +71,7 @@ def test_sdk_reads_and_feedback_share_the_public_store(delivery):
 
 def test_sdk_metadata_reads_stay_available_without_ratable_rules(delivery):
     view, _ = delivery
-    (view.root / "repos/demo/_routes.yaml").write_text("owners: []\n")
+    (view.root / "repos/demo/_routes.yaml").write_bytes(b"owners: []\n")
     page = DirectClient().read_document("repos/demo/_routes.yaml", task_id="metadata-task")
     assert page.content == "owners: []\n"
     assert page.knowledge_feedback["targets"] == []

@@ -154,7 +154,12 @@ class KnowledgeFeedbackStore:
         def secure_file(path, *, create=False):
             if path.is_symlink():
                 raise FeedbackError("feedback database files cannot be symbolic links")
-            flags = (os.O_RDWR | os.O_CREAT if create else os.O_RDONLY) | getattr(os, "O_NOFOLLOW", 0)
+            # Windows fchmod needs a write-capable handle, including for WAL
+            # and SHM. Only SQLite may create those sidecars.
+            flags = os.O_RDWR if create or os.name == "nt" else os.O_RDONLY
+            flags |= getattr(os, "O_NOFOLLOW", 0)
+            if create:
+                flags |= os.O_CREAT
             descriptor = os.open(path, flags, 0o600)
             try:
                 if path.is_symlink():

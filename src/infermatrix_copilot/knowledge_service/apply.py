@@ -111,8 +111,9 @@ class ApplyMixin:
             )
         try:
             completed = subprocess.run(
-                [sys.executable, validator_id],
+                [sys.executable, "-X", "utf8", validator_id],
                 cwd=self._workspace,
+                stdin=subprocess.DEVNULL,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
