@@ -174,6 +174,10 @@ class AgreementStore:
         try:
             self._unsafe_state_alias = supplied.is_symlink()
             self.state_dir = supplied.resolve()
+            # Python 3.13 non-strict resolution can leave a looping parent
+            # in place. Legitimate parent aliases have already been resolved.
+            if any(parent.is_symlink() for parent in self.state_dir.parents):
+                self._unsafe_state_alias = True
         except (OSError, RuntimeError, ValueError):
             # An optional agreement path must fail closed without breaking
             # ordinary knowledge reads. Never mutate this unresolved path.

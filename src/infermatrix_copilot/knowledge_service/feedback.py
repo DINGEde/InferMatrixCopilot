@@ -13,7 +13,7 @@ import os
 import re
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from ..knowledge_view import KnowledgeView, KnowledgeViewError
@@ -149,6 +149,20 @@ class KnowledgeFeedbackStore:
     @contextmanager
     def _db(self):
         self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # On Windows, opening a sidecar for chmod can conflict with another
+        # connection deleting it at close. SQLite's transaction starts later.
+        from ..trace_store import file_lock
+
+        guard = (file_lock(self.state_dir / "feedback.lock", timeout=30)
+                 if os.name == "nt" else nullcontext(True))
+        with guard as held:
+            if not held:
+                raise sqlite3.OperationalError("feedback database lock timed out")
+            with self._connection() as db:
+                yield db
+
+    @contextmanager
+    def _connection(self):
         if self.path.is_symlink():
             raise FeedbackError("feedback database cannot be a symbolic link")
         def secure_file(path, *, create=False):

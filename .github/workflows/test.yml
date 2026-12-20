@@ -226,3 +226,5 @@ jobs:
           test/test_chat_knowledge_learning.py::test_native_git_paths_crlf_and_large_catalog
           test/test_chat_knowledge_learning.py::test_learning_rejects_nested_workspace
           test/test_knowledge_learning_integration.py
+          test/test_learning_agreement.py::test_symlink_resolution_loop_fails_closed_without_constructor_error
+          test/test_learning_agreement.py::test_symlinked_home_parent_matches_canonical_runtime_state
