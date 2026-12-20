@@ -224,6 +224,7 @@ def test_capabilities_fail_closed_when_knowledge_apply_lock_is_unavailable(
     monkeypatch,
 ):
     monkeypatch.setattr(knowledge_module, "fcntl", None)
+    monkeypatch.setattr(knowledge_module, "msvcrt", None)
 
     caps = DirectClient().capabilities()
 

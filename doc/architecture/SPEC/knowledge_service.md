@@ -1,6 +1,6 @@
 # knowledge_service/ — provider curation components
 
-<!-- verified-against: 2026-10-29 -->
+<!-- verified-against: 2026-12-20 -->
 
 Pinned source identities and depth markers accept full SHA-1 or SHA-256 Git
 commits. Evidence bodies, stored hashes and native approval semantics remain
@@ -51,6 +51,23 @@ Source reads, task status and local feedback reports remain available unsigned.
 `learning.TaskLearningService` owns durable prepare/submit/status, freezes a
 governed Git base and owner catalog, validates host-distilled positive/negative
 rules with the curator, and applies only in provider-owned worktrees.
+
+The learning workspace must be a Git checkout containing the owner pages,
+their linked documentation and both validators. A read-only retrieval snapshot
+can omit those dependencies. Compare Git's absolute worktree and common
+directory paths as native paths, including on Windows. Retain detached HEAD,
+base, symlink and cleanliness checks. The prompt stays repository-scoped.
+Submission checks duplicate rule IDs across the full catalog (up to 2,000
+pages) before applying any proposal.
+
+Git and validator subprocesses receive closed input so they cannot consume
+MCP messages. Read receipts and application intents as UTF-8. Preserve the
+original page's LF or CRLF convention in both the planned and written bytes.
+The shared cross-process file lock uses flock on POSIX and a byte-range lock
+on Windows. Windows feedback operations also serialize SQLite sidecar access
+from initial permission checks through connection close. Unresolved symlink
+loops in the agreement state path fail closed even on Python 3.13.
+
 `learning_publication.LearningPublisher` can open a draft PR with current human
 agreement, fixed host destination configuration, both write flags, create-only push and exact-tree
 recovery; it never merges. Original user work is never staged or reset.

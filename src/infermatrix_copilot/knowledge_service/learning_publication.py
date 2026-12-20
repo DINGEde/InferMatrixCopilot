@@ -17,7 +17,8 @@ class LearningPublicationError(ValueError):
 
 def _run(command, workspace):
     try:
-        done = subprocess.run(command, cwd=workspace, text=True, capture_output=True,
+        done = subprocess.run(command, cwd=workspace, stdin=subprocess.DEVNULL,
+                              encoding="utf-8", capture_output=True,
                               timeout=120, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise LearningPublicationError(f"publication command unavailable ({type(exc).__name__})") from exc

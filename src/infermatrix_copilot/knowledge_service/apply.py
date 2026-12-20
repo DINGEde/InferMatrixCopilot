@@ -11,7 +11,6 @@ from collections import defaultdict
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
-from time import monotonic, sleep
 
 from ..sdk.v1.models import (
     InvalidRequestError, KnowledgeApplyResult, KnowledgeCurationError,
@@ -45,10 +44,11 @@ class ApplyMixin:
             + frontmatter[field.end():]
         )
         content = text[:match.start("body")] + replaced + text[match.end("body"):]
+        newline = match.group("open")
         if not content.endswith(("\n", "\r")):
-            content += "\n"
+            content += newline
         for section in sections:
-            content += "\n" + section.rstrip() + "\n"
+            content += newline + section.rstrip().replace("\r\n", "\n").replace("\n", newline) + newline
         return content
 
     @staticmethod
@@ -78,30 +78,16 @@ class ApplyMixin:
     @contextmanager
     def _process_lock(self):
         """Serialize writers across Curator instances and host processes."""
-        if common.fcntl is None:
+        if not common._apply_supported():
             raise KnowledgeCurationError(
                 "cross-process file locking is unavailable; apply refused"
             )
-        self._lock_path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(self._lock_path, os.O_RDWR | os.O_CREAT, 0o600)
-        deadline = monotonic() + self.lock_timeout_seconds
-        try:
-            while True:
-                try:
-                    common.fcntl.flock(descriptor, common.fcntl.LOCK_EX | common.fcntl.LOCK_NB)
-                    break
-                except BlockingIOError as exc:
-                    if monotonic() >= deadline:
-                        raise KnowledgeCurationError(
-                            "knowledge curator writer lock timed out"
-                        ) from exc
-                    sleep(0.05)
-            try:
-                yield
-            finally:
-                common.fcntl.flock(descriptor, common.fcntl.LOCK_UN)
-        finally:
-            os.close(descriptor)
+        from ..trace_store import file_lock
+
+        with file_lock(self._lock_path, timeout=self.lock_timeout_seconds) as held:
+            if not held:
+                raise KnowledgeCurationError("knowledge curator writer lock timed out")
+            yield
 
     def _validator_path(self, validator_id: str) -> Path | None:
         path = self._workspace / validator_id
@@ -125,8 +111,9 @@ class ApplyMixin:
             )
         try:
             completed = subprocess.run(
-                [sys.executable, validator_id],
+                [sys.executable, "-X", "utf8", validator_id],
                 cwd=self._workspace,
+                stdin=subprocess.DEVNULL,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
