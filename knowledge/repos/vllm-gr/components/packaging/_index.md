@@ -1,7 +1,7 @@
 ---
 title: Packaging and validation entry
 created: '2026-09-30'
-updated: '2026-12-08'
+updated: '2026-12-20'
 type: index
 tags:
 - vllm-gr
@@ -28,3 +28,4 @@ Other source owners are listed in the [component map](../_index.md). Repository 
 |---|---|---|
 | Trace source, data flow and validation | [Architecture](architecture.md) | Source map and focused tests for Direct review |
 | Validate a runtime upgrade | [Rules](rules.md) | CI and benchmark validation for GR upgrades |
+| vLLM 版本升级 SOP | [Upgrade checklist](runtime-upgrade.md) | Six stages from baseline capture through rollback |

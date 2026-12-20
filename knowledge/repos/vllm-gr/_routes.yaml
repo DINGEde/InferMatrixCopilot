@@ -56,6 +56,8 @@ owners:
 - owner: platforms
   path: repos/vllm-gr/components/platforms/architecture.md
   signals:
+  - 主干隔离
+  - 模型与后端隔离
   - gr platform
   - platform plugin
   - native platform
@@ -63,6 +65,7 @@ owners:
   - ascend platform
   - runtime version
   scope_prefixes:
+  - vllm_gr/models/
   - vllm_gr/platforms/
   - tests/platforms/
 - owner: model-runner
@@ -80,6 +83,10 @@ owners:
 - owner: packaging
   path: repos/vllm-gr/components/packaging/architecture.md
   signals:
+  - vllm upgrade
+  - runtime upgrade
+  - 版本升级
+  - 升级 sop
   - packaging
   - wheel
   - buildkite

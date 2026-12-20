@@ -1,7 +1,7 @@
 ---
 title: GR platform integration entry
 created: '2026-12-01'
-updated: '2026-12-08'
+updated: '2026-12-20'
 type: index
 tags: [vllm-gr, execution-platforms]
 sources:
@@ -23,3 +23,4 @@ Worker-owned graphs, resource lifetime and native execution adapters belong to [
 | Task | Entry | Purpose |
 |---|---|---|
 | Trace platform selection and environment validation | [Architecture](architecture.md) | Discovery, configuration and focused platform tests |
+| 主干隔离与代码整洁性 | [Model and backend isolation](rules.md) | Shared runtime, model capabilities and platform policy |
